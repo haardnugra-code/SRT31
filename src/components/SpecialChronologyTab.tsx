@@ -30,7 +30,10 @@ import {
 import {
   Student,
   Violation,
+  Leave,
+  MedicalRecord,
   AppConfig,
+  UserAccount,
   SpecialChronologyCase,
   ShiftType,
   ShiftPriority,
@@ -42,12 +45,18 @@ import {
   generateSpecialChronologyPDF,
   generateAllShiftHandoverPDF
 } from '../services/pdfGenerator';
+import { ShiftHandoverOnlineTab } from './ShiftHandoverOnlineTab';
+import { isOfficialShiftReportCase } from '../services/shiftHandoverStorage';
 
 interface SpecialChronologyTabProps {
   students: Student[];
   violations: Violation[];
+  leaves?: Leave[];
+  medicalRecords?: MedicalRecord[];
   cases: SpecialChronologyCase[];
   config: AppConfig;
+  currentUser?: UserAccount | null;
+  printBranch?: 'palembang' | 'oki';
   onSaveCase: (caseItem: SpecialChronologyCase, isEdit: boolean) => void;
   onDeleteCase: (id: string) => void;
   onShowToast: (title: string, message: string, type?: 'success' | 'warning' | 'error') => void;
@@ -57,15 +66,20 @@ interface SpecialChronologyTabProps {
 }
 
 const SHIFT_OPTIONS: { label: ShiftType; timeRange: string; icon: typeof Sun; color: string }[] = [
-  { label: 'Shift Pagi (06.00 - 14.00)', timeRange: '06.00 - 14.00 WIB', icon: Sun, color: 'text-amber-500 bg-amber-50 border-amber-200' },
-  { label: 'Shift Siang (14.00 - 22.00)', timeRange: '14.00 - 22.00 WIB', icon: Sunset, color: 'text-orange-500 bg-orange-50 border-orange-200' },
-  { label: 'Shift Malam (22.00 - 06.00)', timeRange: '22.00 - 06.00 WIB', icon: Moon, color: 'text-indigo-600 bg-indigo-50 border-indigo-200' },
+  { label: 'Shift Pagi (07:00 - 15:00)', timeRange: '07:00 - 15:00 WIB', icon: Sun, color: 'text-amber-500 bg-amber-50 border-amber-200' },
+  { label: 'Shift Sore (15:00 - 23:00)', timeRange: '15:00 - 23:00 WIB', icon: Sunset, color: 'text-orange-500 bg-orange-50 border-orange-200' },
+  { label: 'Shift Malam (23:00 - 07:00)', timeRange: '23:00 - 07:00 WIB', icon: Moon, color: 'text-indigo-600 bg-indigo-50 border-indigo-200' },
 ];
 
 export const SpecialChronologyTab: React.FC<SpecialChronologyTabProps> = ({
   students,
+  violations,
+  leaves = [],
+  medicalRecords = [],
   cases,
   config,
+  currentUser = null,
+  printBranch = 'palembang',
   onSaveCase,
   onDeleteCase,
   onShowToast,
@@ -73,9 +87,13 @@ export const SpecialChronologyTab: React.FC<SpecialChronologyTabProps> = ({
   initialCaseId,
   initialStudentIdForNewCase
 }) => {
+  const [moduleMode, setModuleMode] = useState<'official-shift' | 'quick-log'>(
+    initialStudentIdForNewCase ? 'quick-log' : 'official-shift'
+  );
+
   // Filter States
   const [searchQuery, setSearchQuery] = useState('');
-  const [shiftFilter, setShiftFilter] = useState<'all' | 'pagi' | 'siang' | 'malam'>('all');
+  const [shiftFilter, setShiftFilter] = useState<'all' | 'pagi' | 'sore' | 'malam'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'completed'>('all');
   const [priorityFilter, setPriorityFilter] = useState<'all' | 'Biasa' | 'Perhatian' | 'Mendesak'>('all');
   const [dormFilter, setDormFilter] = useState<string>('all');
@@ -87,9 +105,9 @@ export const SpecialChronologyTab: React.FC<SpecialChronologyTabProps> = ({
   // Form States
   const [formDate, setFormDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [formTime, setFormTime] = useState<string>(new Date().toTimeString().slice(0, 5));
-  const [formShift, setFormShift] = useState<ShiftType>('Shift Pagi (06.00 - 14.00)');
+  const [formShift, setFormShift] = useState<ShiftType>('Shift Pagi (07:00 - 15:00)');
   const [formOfficer, setFormOfficer] = useState<string>(
-    config?.waliAsuhList?.[0] || 'M ARDIAN NUGRAHA'
+    currentUser?.fullName || config?.waliAsuhList?.[0]?.split('|')[0] || 'M ARDIAN NUGRAHA'
   );
   const [formTitle, setFormTitle] = useState<string>('');
   const [formDorm, setFormDorm] = useState<string>('Semua Asrama');
@@ -126,17 +144,17 @@ export const SpecialChronologyTab: React.FC<SpecialChronologyTabProps> = ({
     setFormDate(new Date().toISOString().split('T')[0]);
     setFormTime(new Date().toTimeString().slice(0, 5));
     
-    // Auto-detect current shift based on current hour
+    // Auto-detect current shift based on official 07:00-15:00, 15:00-23:00, 23:00-07:00 schedule
     const currentHour = new Date().getHours();
-    if (currentHour >= 6 && currentHour < 14) {
-      setFormShift('Shift Pagi (06.00 - 14.00)');
-    } else if (currentHour >= 14 && currentHour < 22) {
-      setFormShift('Shift Siang (14.00 - 22.00)');
+    if (currentHour >= 7 && currentHour < 15) {
+      setFormShift('Shift Pagi (07:00 - 15:00)');
+    } else if (currentHour >= 15 && currentHour < 23) {
+      setFormShift('Shift Sore (15:00 - 23:00)');
     } else {
-      setFormShift('Shift Malam (22.00 - 06.00)');
+      setFormShift('Shift Malam (23:00 - 07:00)');
     }
 
-    setFormOfficer(config?.waliAsuhList?.[0] || 'M ARDIAN NUGRAHA');
+    setFormOfficer(currentUser?.fullName || config?.waliAsuhList?.[0]?.split('|')[0] || 'M ARDIAN NUGRAHA');
     setFormTitle('');
     setFormDorm('Semua Asrama');
     setFormHasStudent(false);
@@ -157,7 +175,7 @@ export const SpecialChronologyTab: React.FC<SpecialChronologyTabProps> = ({
     
     // Normalize shift
     const matchedShift = SHIFT_OPTIONS.find((s) => s.label === item.shiftType || s.label === item.caseCategory);
-    setFormShift(matchedShift ? matchedShift.label : 'Shift Pagi (06.00 - 14.00)');
+    setFormShift(matchedShift ? matchedShift.label : 'Shift Pagi (07:00 - 15:00)');
 
     setFormOfficer(item.primaryInvestigator || config?.waliAsuhList?.[0] || 'M ARDIAN NUGRAHA');
     setFormTitle(item.caseTitle || '');
@@ -277,13 +295,23 @@ export const SpecialChronologyTab: React.FC<SpecialChronologyTabProps> = ({
     }
   };
 
+  // Separate quick notes from structured official shift handover reports
+  const quickLogCases = useMemo(
+    () => cases.filter((c) => !isOfficialShiftReportCase(c)),
+    [cases]
+  );
+
   // Filtered cases
   const filteredCases = useMemo(() => {
-    return cases.filter((c) => {
+    return quickLogCases.filter((c) => {
       // Shift filter
       if (shiftFilter !== 'all') {
         const text = `${c.shiftType || ''} ${c.caseCategory || ''}`.toLowerCase();
-        if (!text.includes(shiftFilter)) return false;
+        if (shiftFilter === 'sore') {
+          if (!text.includes('sore') && !text.includes('siang')) return false;
+        } else if (!text.includes(shiftFilter)) {
+          return false;
+        }
       }
 
       // Status filter
@@ -322,24 +350,73 @@ export const SpecialChronologyTab: React.FC<SpecialChronologyTabProps> = ({
 
       return true;
     });
-  }, [cases, shiftFilter, statusFilter, priorityFilter, dormFilter, searchQuery]);
+  }, [quickLogCases, shiftFilter, statusFilter, priorityFilter, dormFilter, searchQuery]);
 
   // Summary counts
   const stats = useMemo(() => {
-    const total = cases.length;
-    const pending = cases.filter((c) => !String(c.status).includes('Selesai') && !String(c.status).includes('Resolusi')).length;
+    const total = quickLogCases.length;
+    const pending = quickLogCases.filter((c) => !String(c.status).includes('Selesai') && !String(c.status).includes('Resolusi')).length;
     const completed = total - pending;
-    const urgent = cases.filter(
+    const urgent = quickLogCases.filter(
       (c) =>
         String(c.caseSeverity).includes('Mendesak') ||
         String(c.caseSeverity).includes('Tinggi') ||
         String(c.caseSeverity).includes('Kritis')
     ).length;
     return { total, pending, completed, urgent };
-  }, [cases]);
+  }, [quickLogCases]);
 
   return (
-    <div id="shift-handover-module" className="space-y-6 max-w-7xl mx-auto pb-12">
+    <div id="shift-handover-module" className="space-y-5 max-w-7xl mx-auto pb-12">
+      {/* Primary Module Switcher: Official Shift Handover Template vs Quick Chronology Log */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1 border-b border-[#EFEFF3] dark:border-white/8">
+        <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={() => setModuleMode('official-shift')}
+            className={`pb-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+              moduleMode === 'official-shift'
+                ? 'border-[#111111] dark:border-white text-[#111111] dark:text-white'
+                : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-[#111111] dark:hover:text-white'
+            }`}
+          >
+            Laporan Shift Resmi (Handover Online)
+          </button>
+          <button
+            type="button"
+            onClick={() => setModuleMode('quick-log')}
+            className={`pb-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+              moduleMode === 'quick-log'
+                ? 'border-[#111111] dark:border-white text-[#111111] dark:text-white'
+                : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-[#111111] dark:hover:text-white'
+            }`}
+          >
+            Catatan Kejadian Cepat ({quickLogCases.length})
+          </button>
+        </div>
+
+        <p className="text-[11px] text-zinc-400 dark:text-zinc-500 tabular-nums pb-2 sm:pb-0">
+          Pagi 07:00–15:00 · Sore 15:00–23:00 · Malam 23:00–07:00
+        </p>
+      </div>
+
+      {moduleMode === 'official-shift' ? (
+        <ShiftHandoverOnlineTab
+          students={students}
+          violations={violations}
+          leaves={leaves}
+          medicalRecords={medicalRecords}
+          cases={cases}
+          config={config}
+          currentUser={currentUser}
+          printBranch={printBranch}
+          onSaveCase={onSaveCase}
+          onDeleteCase={onDeleteCase}
+          onShowToast={onShowToast}
+          onAskConfirm={onAskConfirm}
+        />
+      ) : (
+        <div className="space-y-6">
       {/* Header Panel */}
       <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -440,7 +517,7 @@ export const SpecialChronologyTab: React.FC<SpecialChronologyTabProps> = ({
             {[
               { id: 'all', label: 'Semua' },
               { id: 'pagi', label: 'Pagi' },
-              { id: 'siang', label: 'Siang' },
+              { id: 'sore', label: 'Sore' },
               { id: 'malam', label: 'Malam' }
             ].map((s) => (
               <button
@@ -1104,6 +1181,8 @@ export const SpecialChronologyTab: React.FC<SpecialChronologyTabProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      )}
         </div>
       )}
     </div>

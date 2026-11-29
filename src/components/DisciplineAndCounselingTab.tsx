@@ -19,6 +19,7 @@ interface DisciplineAndCounselingTabProps {
   onAskConfirm: (title: string, message: string) => Promise<boolean>;
   isViolationModalOpenExternal?: boolean;
   onCloseExternalModal?: () => void;
+  currentUserName?: string;
 }
 
 export const DisciplineAndCounselingTab: React.FC<DisciplineAndCounselingTabProps> = ({
@@ -35,7 +36,8 @@ export const DisciplineAndCounselingTab: React.FC<DisciplineAndCounselingTabProp
   onShowToast,
   onAskConfirm,
   isViolationModalOpenExternal = false,
-  onCloseExternalModal
+  onCloseExternalModal,
+  currentUserName
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'violations' | 'counseling'>(initialSubTab);
 
@@ -113,6 +115,9 @@ export const DisciplineAndCounselingTab: React.FC<DisciplineAndCounselingTabProp
           onAskConfirm={onAskConfirm}
           isModalOpenExternal={isViolationModalOpenExternal}
           onCloseExternalModal={onCloseExternalModal}
+          currentUserName={currentUserName}
+          onSaveCounseling={onSaveCounseling}
+          onOpenCounselingTab={() => setActiveSubTab('counseling')}
         />
       ) : (
         <CounselingTab

@@ -1,7 +1,51 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  --sh-shell-bg: #f4f4f6;
+  --sh-surface: #ffffff;
+  --sh-surface-subtle: #f7f7f9;
+  --sh-border: #ececf0;
+  --sh-border-strong: #e2e2e8;
+  --sh-ink: #111111;
+  --sh-ink-muted: #71717a;
+  --sh-lime: #84cc16;
+  --sh-lime-bright: #a3e635;
+  --sh-lime-soft: #ecfccb;
+  --sh-shadow-sm: 0 1px 3px rgba(17, 17, 17, 0.04);
+  --sh-shadow-md: 0 8px 28px rgba(17, 17, 17, 0.05);
+  --sh-shadow-popover: 0 16px 40px rgba(17, 17, 17, 0.1);
+}
+
+.dark {
+  color-scheme: dark;
+  --sh-shell-bg: #0c0c0e;
+  --sh-surface: #141417;
+  --sh-surface-subtle: #1b1b20;
+  --sh-border: rgba(255, 255, 255, 0.08);
+  --sh-border-strong: rgba(255, 255, 255, 0.14);
+  --sh-ink: #f8fafc;
+  --sh-ink-muted: #a1a1aa;
+  --sh-lime: #a3e635;
+  --sh-lime-bright: #bef264;
+  --sh-lime-soft: rgba(163, 230, 53, 0.14);
+  --sh-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --sh-shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --sh-shadow-popover: 0 20px 52px rgba(0, 0, 0, 0.65);
+}
+
+body {
+  font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  background-color: var(--sh-shell-bg);
+  color: var(--sh-ink);
+}
 
 @media print {
-  /* Hide standard screen web app UI elements */
   .no-print,
   .app-sidebar,
   .app-header,
@@ -13,7 +57,6 @@
     display: none !important;
   }
 
-  /* Reset body and container bounds for printing */
   html, body, #root, main {
     background: #ffffff !important;
     color: #000000 !important;
@@ -24,13 +67,15 @@
     overflow: visible !important;
     height: auto !important;
     min-height: auto !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
   }
 
   div {
     overflow: visible !important;
   }
 
-  /* Print containers display */
   .print-cards-container {
     display: block !important;
     width: 100% !important;
@@ -52,7 +97,6 @@
     page-break-inside: avoid !important;
   }
 
-  /* CR80 Standard ID Card Exact Print Sizing (85.6mm x 54mm) */
   .cr80-card-print {
     width: 85.6mm !important;
     height: 54mm !important;
@@ -79,7 +123,6 @@
     width: 100% !important;
   }
 
-  /* Force exact background colors, gradients and text contrast in print */
   .cr80-card-print,
   .cr80-card-print * {
     -webkit-print-color-adjust: exact !important;
@@ -102,12 +145,12 @@
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(10px); }
+  from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
 .animate-fadeIn {
-  animation: fadeIn 0.4s ease-out forwards;
+  animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 #qr-reader-element video {
@@ -116,8 +159,86 @@
   object-fit: cover !important;
 }
 
-/* Ensure the scanner UI is hidden when using the direct API */
 #qr-reader-element__dashboard, #qr-reader-element__status_span {
   display: none !important;
 }
 
+/* ==========================================
+   MINIMALIST CLEAN SHELL & SURFACE SYSTEM
+   ========================================== */
+
+.glass-app-canvas {
+  background-color: var(--sh-shell-bg);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.glass-panel {
+  background-color: var(--sh-surface);
+  border: 1px solid var(--sh-border);
+  box-shadow: var(--sh-shadow-sm);
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.glass-panel-strong {
+  background-color: var(--sh-surface);
+  border: 1px solid var(--sh-border);
+  box-shadow: var(--sh-shadow-sm);
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.glass-surface-subtle {
+  background-color: var(--sh-surface-subtle);
+  border: 1px solid var(--sh-border);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.glass-popover {
+  background-color: var(--sh-surface);
+  border: 1px solid var(--sh-border-strong);
+  box-shadow: var(--sh-shadow-popover);
+}
+
+/* Harmonize legacy cards across secondary tabs inside clean SkillHub workspace */
+.glass-ui main .bg-white:not(.no-glass) {
+  background-color: #ffffff;
+  border-color: #ececf0;
+  box-shadow: 0 1px 2px rgba(17, 17, 17, 0.03);
+}
+
+.dark .glass-ui main .bg-white:not(.no-glass):not([class*="dark:bg-"]) {
+  background-color: #f8fafc;
+  color: #111111;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+@media print {
+  .glass-app-canvas,
+  .dark .glass-app-canvas,
+  .glass-panel,
+  .glass-panel-strong,
+  .glass-surface-subtle,
+  .glass-popover,
+  .glass-ui main .bg-white,
+  .dark .glass-ui main .bg-white {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border-color: #e5e7eb !important;
+  }
+}
+
+/* Mobile responsiveness & clean horizontal scrollbars */
+html, body {
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

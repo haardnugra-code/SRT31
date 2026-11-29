@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
-import { Student, DailyJournal, Leave, ReportCardData, AppConfig, Violation, Counseling, MedicalRecord, PrayerAttendance, ParentSummonsOptions, ConnectingJournal, MenstruationRecord, MeetingMinute, SpecialChronologyCase, SpecialShiftLog, DormInspection, DormAsset } from '../types';
+import { Student, DailyJournal, Leave, ReportCardData, AppConfig, Violation, Counseling, MedicalRecord, PrayerAttendance, ParentSummonsOptions, ConnectingJournal, MenstruationRecord, MeetingMinute, SpecialChronologyCase, SpecialShiftLog, DormInspection, DormAsset, StudentProfileJSONArchive } from '../types';
 import { formatDateIndonesian, formatDateShort } from '../utils/dateFormatter';
 import { calculateStudentDisciplineScore, DEFAULT_SOP_CRITERIA } from './storage';
 
@@ -271,7 +271,7 @@ export async function printJournalPDF(journal: DailyJournal, student: Student | 
   doc.setFontSize(8.5);
   doc.setFont("Helvetica", "normal");
   doc.text(
-    `Palembang, ${formatDateIndonesian(journal.date || new Date())}`,
+    `${config.printCity || 'Palembang'}, ${formatDateIndonesian(journal.date || new Date())}`,
     140,
     actualSigY
   );
@@ -516,7 +516,7 @@ export async function printLeavePassPDF(
   doc.setFont("Helvetica", "normal");
   doc.setFontSize(8);
   doc.setTextColor(30, 41, 59);
-  doc.text(`Palembang, ${dateStr}`, 142, sigY);
+  doc.text(`${config.printCity || 'Palembang'}, ${dateStr}`, 142, sigY);
   doc.text("Mengetahui & Mengesahkan,", 142, sigY + 4);
   doc.setFont("Helvetica", "bold");
   const waliTitle = config?.waliAsramaTitle ? `${config.waliAsramaTitle},` : "Wali Asrama Mandiri,";
@@ -741,7 +741,7 @@ export async function generateLeaveRecapReportPDF(
   doc.setTextColor(30, 41, 59);
 
   const dateNowStr = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
-  doc.text(`Palembang, ${dateNowStr}`, pageWidth - 75, sigRowY);
+  doc.text(`${config.printCity || 'Palembang'}, ${dateNowStr}`, pageWidth - 75, sigRowY);
 
   doc.text('Mengetahui,', 25, sigRowY);
   doc.text(config?.waliAsramaTitle || 'Wali Asrama Mandiri,', 25, sigRowY + 4);
@@ -1143,7 +1143,7 @@ export async function printReportCardPDF(
   doc.setFontSize(8.5);
   doc.setFont("Helvetica", "normal");
   doc.setTextColor(30, 41, 59);
-  doc.text(`Palembang, ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}`, 140, sigY);
+  doc.text(`${config.printCity || 'Palembang'}, ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}`, 140, sigY);
   doc.text("Mengetahui / Menyetujui:", 15, sigY + 5);
   doc.text("Wali Asuh,", 15, sigY + 11);
   doc.text(`${config?.waliAsramaTitle || "Wali Asrama"},`, 140, sigY + 11);
@@ -1402,7 +1402,7 @@ export async function generateComprehensivePDF(
   doc.setFont("Helvetica", "normal");
   doc.setFontSize(10);
   doc.setTextColor(30, 41, 59);
-  doc.text(`Palembang, ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}`, 140, finalY);
+  doc.text(`${config.printCity || 'Palembang'}, ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}`, 140, finalY);
   doc.text("Mengetahui,", 35, finalY + 8);
   doc.text(cTitle, 35, finalY + 14);
   doc.text(hTitle, 140, finalY + 14);
@@ -1618,7 +1618,7 @@ export async function generateViolationNoticePDF(
 
   doc.setFont("Helvetica", "normal");
   doc.setFontSize(9);
-  doc.text(`Palembang, ${dateStr}`, 135, contentY);
+  doc.text(`${config.printCity || 'Palembang'}, ${dateStr}`, 135, contentY);
 
   // Row 1 Signatures: Orang Tua/Wali & Tim Disiplin/Wali Asuh
   const row1Y = contentY + 5;
@@ -1827,7 +1827,7 @@ export async function generateStudentViolationHistoryPDF(
   doc.setFont("Helvetica", "normal");
   doc.setTextColor(30, 41, 59);
 
-  doc.text(`Palembang, ${todayStr}`, 140, finalY);
+  doc.text(`${config.printCity || 'Palembang'}, ${todayStr}`, 140, finalY);
 
   const sigY = finalY + 4.5;
   doc.text("Mengetahui,", 20, sigY);
@@ -2063,7 +2063,7 @@ export async function printSickLeavePDF(
   doc.text("Mengetahui,", 20, row1Y);
   doc.text(`${config?.waliAsramaTitle || "Wali Asrama / Pembina Keasramaan"},`, 20, row1Y + 4.5);
 
-  doc.text(`Palembang, ${dateStr}`, 135, row1Y);
+  doc.text(`${config.printCity || 'Palembang'}, ${dateStr}`, 135, row1Y);
   doc.text("Petugas Medis / Pembina UKS,", 135, row1Y + 4.5);
 
   // TTD Space (24mm)
@@ -2686,7 +2686,7 @@ export async function generatePrayerAttendanceReportPDF(
     finalY = 18;
   }
 
-  const sigDateStr = `Palembang, ${formatDateIndonesian(targetDate, true)}`;
+  const sigDateStr = `${config.printCity || 'Palembang'}, ${formatDateIndonesian(targetDate, true)}`;
   doc.setFontSize(8.5);
   doc.setFont('Helvetica', 'normal');
   doc.setTextColor(30, 41, 59);
@@ -2949,7 +2949,7 @@ export async function printCounselingSessionPDF(
     contentY = addNewBKPage("Pengesahan Berita Acara BK");
   }
 
-  const sigDateStr = `Palembang, ${dateFormatted}`;
+  const sigDateStr = `${config.printCity || 'Palembang'}, ${dateFormatted}`;
   doc.setFontSize(8.5);
   doc.setFont("Helvetica", "normal");
   doc.setTextColor(30, 41, 59);
@@ -3170,7 +3170,7 @@ export async function printCounselingRecapPDF(
     finalY = 18;
   }
 
-  const sigDateStr = `Palembang, ${formatDateIndonesian(new Date().toISOString().split('T')[0], true)}`;
+  const sigDateStr = `${config.printCity || 'Palembang'}, ${formatDateIndonesian(new Date().toISOString().split('T')[0], true)}`;
   doc.setFontSize(8.5);
   doc.setFont('Helvetica', 'normal');
   doc.setTextColor(30, 41, 59);
@@ -3357,7 +3357,7 @@ export async function generateParentSummonsPDF(
 
   // Right Meta Column: Issuance Date
   const dateStr = formatDateIndonesian(new Date().toISOString().split('T')[0], false);
-  doc.text(`Palembang, ${dateStr}`, rightX - 60, metaY);
+  doc.text(`${config.printCity || 'Palembang'}, ${dateStr}`, rightX - 60, metaY);
 
   // --- 3. RECIPIENT BLOCK ---
   const recipientY = metaY + 22;
@@ -3577,7 +3577,7 @@ export async function generateParentSummonsPDF(
   doc.text(`[   ]  BERHALANGAN HADIR karena: .......................................................................... (Mohon segera hubungi Wali Asuh)`, leftMargin + 9, slipStartY + 35.5);
 
   doc.text(`No. Kontak HP / WA Aktif: ...........................................`, leftMargin + 5, slipStartY + 45);
-  doc.text(`Palembang, ......................................... 2026`, rightX - 65, slipStartY + 43);
+  doc.text(`${config.printCity || 'Palembang'}, ......................................... 2026`, rightX - 65, slipStartY + 43);
   doc.text(`Tanda Tangan & Nama Terang Orang Tua / Wali,`, rightX - 65, slipStartY + 48);
   doc.text(`( ................................................................. )`, rightX - 65, slipStartY + 61);
 
@@ -3880,7 +3880,7 @@ export async function generateConnectingJournalPDF(
   doc.text('Kepala Sekolah', 25, finalY + 4);
 
   // Right Signature: Guru / Pembuat Laporan
-  doc.text(`Palembang, ${formattedPrintDate}`, rightX - 70, finalY);
+  doc.text(`${config.printCity || 'Palembang'}, ${formattedPrintDate}`, rightX - 70, finalY);
   doc.text('Pembuat Laporan,', rightX - 70, finalY + 4);
 
   // Names after space
@@ -4231,7 +4231,7 @@ export async function generateSingleConnectingJournalDispositionPDF(
   doc.text('Guru Mata Pelajaran', col1X + 4, currentY + 4);
 
   // Col 2: Wali Asuh
-  doc.text(`Palembang, ${formattedPrintDate}`, col2X + 4, currentY);
+  doc.text(`${config.printCity || 'Palembang'}, ${formattedPrintDate}`, col2X + 4, currentY);
   doc.text('Pelaksana Tindak Lanjut,', col2X + 4, currentY + 4);
   doc.text('Wali Asuh / Pengasuh', col2X + 4, currentY + 8);
 
@@ -4574,7 +4574,7 @@ export async function generateMenstruationRecapPDF(
   doc.text('Wali Asrama Mandiri', col2X + 4, finalY + 4);
 
   // Col 3: Kepala Sekolah
-  doc.text(`Palembang, ${printDateStr}`, col3X + 4, finalY);
+  doc.text(`${config.printCity || 'Palembang'}, ${printDateStr}`, col3X + 4, finalY);
   doc.text('Kepala Sekolah', col3X + 4, finalY + 4);
 
   const nameY = finalY + 22;
@@ -4846,7 +4846,7 @@ export async function generateSingleStudentMenstruationCardPDF(
   doc.text('Pembina Asrama Putri / Guru Pendamping', leftMargin + 6, signY + 4);
 
   // Col 2: Kepala Sekolah
-  doc.text(`Palembang, ${printDateStr}`, leftMargin + colW + 6, signY);
+  doc.text(`${config.printCity || 'Palembang'}, ${printDateStr}`, leftMargin + colW + 6, signY);
   doc.text('Kepala Sekolah', leftMargin + colW + 6, signY + 4);
 
   const nameYPos = signY + 20;
@@ -5276,7 +5276,7 @@ export async function generateSpecialChronologyPDF(caseItem: SpecialChronologyCa
   doc.setFontSize(8);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(30, 41, 59);
-  doc.text(`Palembang, ${sigDate}`, pageWidth - margin - 45, currentY);
+  doc.text(`${config.printCity || 'Palembang'}, ${sigDate}`, pageWidth - margin - 45, currentY);
   currentY += 5;
 
   const colWidth = contentWidth / 3;
@@ -5487,7 +5487,7 @@ export async function generateAllShiftHandoverPDF(
   const col1X = margin + colWidth / 2;
   const col2X = margin + colWidth + colWidth / 2;
 
-  doc.text(`Palembang, ${sigDate}`, col2X, currentY, { align: 'center' });
+  doc.text(`${config.printCity || 'Palembang'}, ${sigDate}`, col2X, currentY, { align: 'center' });
   currentY += 5;
 
   doc.setFont('helvetica', 'bold');
@@ -6355,7 +6355,7 @@ export async function generateDormAssetsReportPDF(
 
   doc.text('Petugas Pendata Aset Asrama,', col1X, finalY, { align: 'center' });
   doc.text('Koordinator / Ketua Kamar,', col2X, finalY, { align: 'center' });
-  doc.text(`Palembang, ${printDateStr}`, col3X, finalY, { align: 'center' });
+  doc.text(`${config.printCity || 'Palembang'}, ${printDateStr}`, col3X, finalY, { align: 'center' });
   doc.text('Mengetahui, Wali Asrama Mandiri,', col3X, finalY + 4, { align: 'center' });
 
   finalY += 18;
@@ -6780,5 +6780,222 @@ export async function generateDormAssetStickerSheetPDF(
   const safeTitle = (title || 'Aset_Asrama').replace(/[^a-zA-Z0-9]/g, '_');
   doc.save(`Lembar_Stiker_A4_BMN_${safeTitle}_${new Date().toISOString().split('T')[0]}.pdf`);
 }
+
+// --- 17. CETAK BUKU RIWAYAT PROFIL BAIK, PELANGGARAN & CATATAN TERPADU (PDF) ---
+export async function generateStudentComprehensiveProfileHistoryPDF(
+  archive: StudentProfileJSONArchive,
+  config: AppConfig
+): Promise<void> {
+  const doc = new jsPDF('p', 'mm', 'a4');
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 14;
+  const student = archive.student;
+
+  const leftLogoBase64 = await loadLogoImage(config.logoKiriUrl, 'left');
+  const rightLogoBase64 = await loadLogoImage(config.logoKananUrl, 'right');
+
+  let y = 14;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(30, 41, 59);
+
+  config.kopKiri.split('\n').forEach((line) => {
+    doc.text(line.trim(), pageWidth / 2, y, { align: 'center' });
+    y += 4.3;
+  });
+
+  doc.setFontSize(10.5);
+  doc.setTextColor(185, 28, 28);
+  config.kopKanan.split('\n').forEach((line) => {
+    doc.text(line.trim(), pageWidth / 2, y, { align: 'center' });
+    y += 4.3;
+  });
+
+  doc.addImage(leftLogoBase64, 'PNG', margin, 11, 17, 17);
+  doc.addImage(rightLogoBase64, 'PNG', pageWidth - margin - 17, 11, 17, 17);
+
+  doc.setDrawColor(30, 41, 59);
+  doc.setLineWidth(0.7);
+  doc.line(margin, y + 1, pageWidth - margin, y + 1);
+  doc.setLineWidth(0.2);
+  doc.line(margin, y + 2, pageWidth - margin, y + 2);
+  y += 8;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text('BUKU RIWAYAT PROFIL BAIK, PRESTASI, CATATAN WALI ASUH & PELANGGARAN', pageWidth / 2, y, { align: 'center' });
+  y += 4.5;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Rekam Jejak Portofolio Karakter & Kedisiplinan Terpadu (Tersinkronisasi Database JSON)`, pageWidth / 2, y, { align: 'center' });
+  y += 6;
+
+  // Identity & Score Summary Box
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(margin, y, pageWidth - margin * 2, 24, 2, 2, 'FD');
+
+  doc.setFontSize(8.5);
+  doc.setTextColor(30, 41, 59);
+  doc.setFont('helvetica', 'bold');
+  doc.text('Nama Peserta Didik', margin + 4, y + 6);
+  doc.text('NISN / Nomor Induk', margin + 4, y + 11.5);
+  doc.text('Jenjang & Asrama', margin + 4, y + 17);
+
+  doc.setFont('helvetica', 'normal');
+  doc.text(`: ${student.name}`, margin + 38, y + 6);
+  doc.text(`: ${student.id}`, margin + 38, y + 11.5);
+  doc.text(`: Kelas ${student.class} | ${student.dorm}`, margin + 38, y + 17);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Wali Asuh Pendamping', pageWidth / 2 + 5, y + 6);
+  doc.text('Skor Disiplin & Bonus', pageWidth / 2 + 5, y + 11.5);
+  doc.text('Skor Akhir Profil Baik', pageWidth / 2 + 5, y + 17);
+
+  doc.setFont('helvetica', 'normal');
+  doc.text(`: ${student.caretaker || config.waliAsrama || '-'}`, pageWidth / 2 + 43, y + 6);
+  doc.text(
+    `: Dasar 100 | Pelanggaran -${archive.summaryMetrics.totalViolationDeduction} | Bonus +${archive.summaryMetrics.totalPositiveBonusPoints}`,
+    pageWidth / 2 + 43,
+    y + 11.5
+  );
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(6, 95, 70);
+  doc.text(
+    `: ${archive.summaryMetrics.netProfileScore} / 100 (${archive.summaryMetrics.statusLabel})`,
+    pageWidth / 2 + 43,
+    y + 17
+  );
+
+  y += 30;
+
+  // Section I: Catatan Profil Baik, Prestasi & Evaluasi Wali Asuh
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(6, 95, 70);
+  doc.text(`I. RIWAYAT PROFIL BAIK, PRESTASI & CATATAN PEMBINAAN WALI ASUH (${archive.profileHistoryNotes.length} Catatan)`, margin, y);
+  y += 3;
+
+  const categoryLabels: Record<string, string> = {
+    profil_baik: 'Profil Baik / Teladan',
+    prestasi: 'Prestasi & Penghargaan',
+    catatan_wali: 'Catatan Wali Asuh',
+    perkembangan: 'Perkembangan Karakter',
+  };
+
+  const goodNotesRows =
+    archive.profileHistoryNotes.length > 0
+      ? archive.profileHistoryNotes.map((n, idx) => [
+          String(idx + 1),
+          formatDateIndonesian(n.date, false),
+          categoryLabels[n.category] || n.category,
+          n.title,
+          n.description,
+          n.pointsBonus ? `+${n.pointsBonus} Poin` : '-',
+          n.recorderName || student.caretaker || '-',
+        ])
+      : [['-', '-', '-', 'Belum ada catatan profil baik / catatan khusus tercatat', '-', '-', '-']];
+
+  autoTable(doc, {
+    startY: y,
+    head: [['No', 'Tanggal', 'Kategori', 'Judul Catatan / Perilaku Baik', 'Uraian & Keterangan Lengkap', 'Apresiasi', 'Pencatat']],
+    body: goodNotesRows,
+    theme: 'grid',
+    headStyles: { fillColor: [6, 95, 70], textColor: [255, 255, 255], fontSize: 7.5, fontStyle: 'bold' },
+    bodyStyles: { fontSize: 7.5, textColor: [30, 41, 59] },
+    columnStyles: {
+      0: { cellWidth: 8, halign: 'center' },
+      1: { cellWidth: 22 },
+      2: { cellWidth: 28, fontStyle: 'bold' },
+      3: { cellWidth: 35, fontStyle: 'bold' },
+      4: { cellWidth: 'auto' },
+      5: { cellWidth: 16, halign: 'center', fontStyle: 'bold' },
+      6: { cellWidth: 25 },
+    },
+    margin: { left: margin, right: margin },
+  });
+
+  y = (doc as any).lastAutoTable.finalY + 8;
+
+  if (y > pageHeight - 60) {
+    doc.addPage();
+    y = 18;
+  }
+
+  // Section II: Riwayat Pelanggaran & Sanksi
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(185, 28, 28);
+  doc.text(`II. RIWAYAT PELANGGARAN TATA TERTIB & PEMBINAAN DISIPLIN (${archive.violations.length} Catatan)`, margin, y);
+  y += 3;
+
+  const violationRows =
+    archive.violations.length > 0
+      ? archive.violations.map((v, idx) => [
+          String(idx + 1),
+          formatDateIndonesian(v.date, false),
+          `Tingkat ${v.level}`,
+          v.violation,
+          v.sanction || '-',
+          v.note || '-',
+          v.reporter || student.caretaker || '-',
+        ])
+      : [['-', '-', '-', 'Nihil (Siswa tidak memiliki catatan pelanggaran tata tertib)', '-', '-', '-']];
+
+  autoTable(doc, {
+    startY: y,
+    head: [['No', 'Tanggal', 'Tingkat', 'Bentuk Pelanggaran', 'Sanksi / Pembinaan', 'Catatan Kronologi', 'Pelapor']],
+    body: violationRows,
+    theme: 'grid',
+    headStyles: { fillColor: [153, 27, 27], textColor: [255, 255, 255], fontSize: 7.5, fontStyle: 'bold' },
+    bodyStyles: { fontSize: 7.5, textColor: [30, 41, 59] },
+    columnStyles: {
+      0: { cellWidth: 8, halign: 'center' },
+      1: { cellWidth: 22 },
+      2: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
+      3: { cellWidth: 38, fontStyle: 'bold' },
+      4: { cellWidth: 32 },
+      5: { cellWidth: 'auto' },
+      6: { cellWidth: 25 },
+    },
+    margin: { left: margin, right: margin },
+  });
+
+  y = (doc as any).lastAutoTable.finalY + 10;
+
+  if (y > pageHeight - 45) {
+    doc.addPage();
+    y = 20;
+  }
+
+  const city = config.printCity || 'Palembang';
+  const todayStr = formatDateIndonesian(new Date().toISOString().split('T')[0], false);
+
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(30, 41, 59);
+
+  doc.text('Mengetahui,', margin + 10, y);
+  doc.text(config.waliAsramaTitle || 'Kepala Asrama / Wali Asrama,', margin + 10, y + 4.5);
+  doc.setFont('helvetica', 'bold');
+  doc.text(config.waliAsrama || 'Hisnul Hashin, SE', margin + 10, y + 21);
+  doc.setFont('helvetica', 'normal');
+  doc.text(config.waliAsramaNip || '-', margin + 10, y + 25);
+
+  const rightX = pageWidth - margin - 62;
+  doc.text(`${city}, ${todayStr}`, rightX, y);
+  doc.text(config.defaultCaretakerTitle || 'Wali Asuh Pendamping,', rightX, y + 4.5);
+  doc.setFont('helvetica', 'bold');
+  doc.text(student.caretaker || config.defaultCaretakerName || config.waliAsrama, rightX, y + 21);
+  doc.setFont('helvetica', 'normal');
+  doc.text(config.defaultCaretakerNip || 'Wali Asuh Asrama', rightX, y + 25);
+
+  const cleanName = student.name.replace(/[^a-zA-Z0-9]/g, '_');
+  doc.save(`Buku_Riwayat_Profil_Lengkap_${cleanName}.pdf`);
+}
+
 
 

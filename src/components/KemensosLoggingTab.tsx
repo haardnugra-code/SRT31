@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ClipboardList,
   Plus,
@@ -28,6 +28,11 @@ import {
   ChevronUp,
   Award,
   ListChecks,
+  Download,
+  Upload,
+  Database,
+  Code2,
+  Copy,
 } from 'lucide-react';
 import {
   Student,
@@ -37,6 +42,7 @@ import {
   KemensosCaseRecord,
   KemensosMonevRecord,
   KemensosRapidAssessmentRecord,
+  CustomPrintSignatoryConfig,
 } from '../types';
 import {
   generateKemensosFindingPDF,
@@ -44,6 +50,15 @@ import {
   generateKemensosMonevPDF,
   generateKemensosRapidAssessmentPDF,
 } from '../services/kemensosPdfGenerator';
+import {
+  buildKemensosJSONArchive,
+  downloadKemensosRecordsJSON,
+  downloadSingleKemensosRecordJSON,
+  importKemensosRecordsJSON,
+  loadKemensosDraftJSON,
+  saveKemensosDraftJSON,
+  saveKemensosLogRecords,
+} from '../services/storage';
 
 interface KemensosLoggingTabProps {
   students: Student[];
@@ -51,6 +66,7 @@ interface KemensosLoggingTabProps {
   logRecords: KemensosLogRecord[];
   onSaveLogRecord: (record: KemensosLogRecord, isEdit: boolean) => void;
   onDeleteLogRecord: (id: string) => void;
+  onReplaceAllLogRecords?: (records: KemensosLogRecord[]) => void;
   onShowToast: (title: string, message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
   onAskConfirm: (title: string, message: string) => Promise<boolean>;
 }
@@ -171,6 +187,7 @@ export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
   logRecords,
   onSaveLogRecord,
   onDeleteLogRecord,
+  onReplaceAllLogRecords,
   onShowToast,
   onAskConfirm,
 }) => {
@@ -180,6 +197,12 @@ export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [editingRecord, setEditingRecord] = useState<KemensosLogRecord | null>(null);
+  const [showJsonViewer, setShowJsonViewer] = useState<boolean>(false);
+  const [jsonViewerMode, setJsonViewerMode] = useState<'all_archive' | 'category_archive' | 'active_draft'>('all_archive');
+  const [lastJsonSavedAt, setLastJsonSavedAt] = useState<string>(
+    () => localStorage.getItem('sr_last_kemensos_json_saved_at') || new Date().toISOString()
+  );
+  const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Form State - Common / Identitas
   const [fStudentId, setFStudentId] = useState(students[0]?.id || '');
@@ -253,10 +276,232 @@ export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
   const [rProtectionIssues, setRProtectionIssues] = useState('Tidak ditemukan tindak kekerasan, pelecehan, maupun diskriminasi.');
   const [rUrgentNotes, setRUrgentNotes] = useState('Aman, ramah anak, dan lingkungan kondusif.');
 
+  // Custom Print & Signatory State for Kemensos PDF Output
+  const [cpSignatureMode, setCpSignatureMode] = useState<'single' | 'dual' | 'triple'>('dual');
+  const [cpCity, setCpCity] = useState(config.printCity || 'Palembang');
+  const [cpPrintDate, setCpPrintDate] = useState('');
+  const [cpKopKiri, setCpKopKiri] = useState(config.kopKiri || 'KEMENTERIAN SOSIAL REPUBLIK INDONESIA\nDIREKTORAT JENDERAL REHABILITASI SOSIAL');
+  const [cpKopKanan, setCpKopKanan] = useState(config.kopKanan || 'SEKOLAH RAKYAT TERINTEGRASI 31 PALEMBANG\nASRAMA TERPADU SENTRA BUDI PERKASA');
+  const [cpCustomTitle, setCpCustomTitle] = useState('');
+  const [cpCustomSubtitle, setCpCustomSubtitle] = useState('');
+  const [cpCustomNote, setCpCustomNote] = useState('');
+
+  const [cpRightLabel, setCpRightLabel] = useState('Wali Asuh / Pekerja Sosial,');
+  const [cpRightTitle, setCpRightTitle] = useState(config.defaultCaretakerTitle || 'Wali Asuh / Peksos Bertugas');
+  const [cpRightName, setCpRightName] = useState('');
+  const [cpRightNip, setCpRightNip] = useState(config.defaultCaretakerNip || '');
+
+  const [cpLeftLabel, setCpLeftLabel] = useState('Mengetahui,');
+  const [cpLeftTitle, setCpLeftTitle] = useState(config.waliAsramaTitle || 'Kepala Asrama / Wali Asrama');
+  const [cpLeftName, setCpLeftName] = useState(config.waliAsrama || 'Hisnul Hashin, SE');
+  const [cpLeftNip, setCpLeftNip] = useState(config.waliAsramaNip || '19850412 201001 1 009');
+
+  const [cpCenterLabel, setCpCenterLabel] = useState('Mengesahkan,');
+  const [cpCenterTitle, setCpCenterTitle] = useState(config.kepalaSekolahTitle || 'Kepala Sekolah Rakyat Terintegrasi 31');
+  const [cpCenterName, setCpCenterName] = useState(config.kepalaSekolah || 'Drs. H. Iskandar Muda, M.Pd');
+  const [cpCenterNip, setCpCenterNip] = useState(config.kepalaSekolahNip || '19680910 199403 1 004');
+
+  const buildCustomPrintConfig = (caretakerFallback?: string): CustomPrintSignatoryConfig => ({
+    signatureMode: cpSignatureMode,
+    city: cpCity || config.printCity || 'Palembang',
+    printDate: cpPrintDate || fDate,
+    kopKiri: cpKopKiri,
+    kopKanan: cpKopKanan,
+    customTitle: cpCustomTitle.trim() || undefined,
+    customSubtitle: cpCustomSubtitle.trim() || undefined,
+    customNote: cpCustomNote.trim() || undefined,
+    rightSignerLabel: cpRightLabel,
+    rightSignerTitle: cpRightTitle,
+    rightSignerName: cpRightName.trim() || caretakerFallback || fCaretakerName || config.waliAsrama,
+    rightSignerNip: cpRightNip,
+    leftSignerLabel: cpLeftLabel,
+    leftSignerTitle: cpLeftTitle,
+    leftSignerName: cpLeftName || config.waliAsrama,
+    leftSignerNip: cpLeftNip || config.waliAsramaNip,
+    centerSignerLabel: cpCenterLabel,
+    centerSignerTitle: cpCenterTitle || config.kepalaSekolahTitle || 'Kepala Sekolah Rakyat',
+    centerSignerName: cpCenterName || config.kepalaSekolah,
+    centerSignerNip: cpCenterNip || config.kepalaSekolahNip,
+  });
+
   // Selected student entity
   const selectedStudent = useMemo(() => {
     return students.find((s) => s.id === fStudentId) || students[0] || null;
   }, [students, fStudentId]);
+
+  // Restore saved Kemensos form draft from JSON on initial mount
+  useEffect(() => {
+    const savedDraft = loadKemensosDraftJSON();
+    if (!savedDraft) return;
+    if (savedDraft.activeFormType) setActiveFormType(savedDraft.activeFormType);
+    if (savedDraft.fStudentId) setFStudentId(savedDraft.fStudentId);
+    if (savedDraft.fDate) setFDate(savedDraft.fDate);
+    if (savedDraft.fTime) setFTime(savedDraft.fTime);
+    if (savedDraft.fCaretakerName) setFCaretakerName(savedDraft.fCaretakerName);
+    if (savedDraft.fIncidentLocation) setFIncidentLocation(savedDraft.fIncidentLocation);
+    if (savedDraft.fIncidentDescription !== undefined) setFIncidentDescription(savedDraft.fIncidentDescription);
+    if (savedDraft.fStatements !== undefined) setFStatements(savedDraft.fStatements);
+    if (savedDraft.fObservedBehavior !== undefined) setFObservedBehavior(savedDraft.fObservedBehavior);
+    if (savedDraft.fWitnesses !== undefined) setFWitnesses(savedDraft.fWitnesses);
+    if (savedDraft.fInitialActions !== undefined) setFInitialActions(savedDraft.fInitialActions);
+    if (savedDraft.cMainProblem !== undefined) setCMainProblem(savedDraft.cMainProblem);
+    if (savedDraft.cProblemCause !== undefined) setCProblemCause(savedDraft.cProblemCause);
+    if (savedDraft.cImpactPhysical !== undefined) setCImpactPhysical(savedDraft.cImpactPhysical);
+    if (savedDraft.cImpactPsychological !== undefined) setCImpactPsychological(savedDraft.cImpactPsychological);
+    if (savedDraft.cImpactSocial !== undefined) setCImpactSocial(savedDraft.cImpactSocial);
+    if (savedDraft.cImpactSpiritual !== undefined) setCImpactSpiritual(savedDraft.cImpactSpiritual);
+    if (savedDraft.cGeneralGoal !== undefined) setCGeneralGoal(savedDraft.cGeneralGoal);
+    if (savedDraft.cSpecificGoals !== undefined) setCSpecificGoals(savedDraft.cSpecificGoals);
+    if (savedDraft.cPlannedActivities !== undefined) setCPlannedActivities(savedDraft.cPlannedActivities);
+    if (savedDraft.cInterventionsExecuted !== undefined) setCInterventionsExecuted(savedDraft.cInterventionsExecuted);
+    if (savedDraft.cMonevMethods !== undefined) setCMonevMethods(savedDraft.cMonevMethods);
+    if (savedDraft.cMonevW1 !== undefined) setCMonevW1(savedDraft.cMonevW1);
+    if (savedDraft.cMonevW2 !== undefined) setCMonevW2(savedDraft.cMonevW2);
+    if (savedDraft.cMonevW3 !== undefined) setCMonevW3(savedDraft.cMonevW3);
+    if (savedDraft.cMonevW4 !== undefined) setCMonevW4(savedDraft.cMonevW4);
+    if (savedDraft.cMonevW5 !== undefined) setCMonevW5(savedDraft.cMonevW5);
+    if (savedDraft.cTermBio !== undefined) setCTermBio(savedDraft.cTermBio);
+    if (savedDraft.cTermPsy !== undefined) setCTermPsy(savedDraft.cTermPsy);
+    if (savedDraft.cTermSoc !== undefined) setCTermSoc(savedDraft.cTermSoc);
+    if (savedDraft.cTermSpi !== undefined) setCTermSpi(savedDraft.cTermSpi);
+    if (savedDraft.cConclusion !== undefined) setCConclusion(savedDraft.cConclusion);
+    if (savedDraft.mMonevNumber !== undefined) setMMonevNumber(Number(savedDraft.mMonevNumber) || 1);
+    if (savedDraft.mMonthYear !== undefined) setMMonthYear(savedDraft.mMonthYear);
+    if (savedDraft.mScores && typeof savedDraft.mScores === 'object') setMScores(savedDraft.mScores);
+    if (savedDraft.mProblemDesc !== undefined) setMProblemDesc(savedDraft.mProblemDesc);
+    if (savedDraft.mProblemCause !== undefined) setMProblemCause(savedDraft.mProblemCause);
+    if (savedDraft.mProblemEffect !== undefined) setMProblemEffect(savedDraft.mProblemEffect);
+    if (savedDraft.mActionsTaken !== undefined) setMActionsTaken(savedDraft.mActionsTaken);
+    if (savedDraft.mFollowUp !== undefined) setMFollowUp(savedDraft.mFollowUp);
+    if (savedDraft.mPositiveActivitiesAndRewards !== undefined)
+      setMPositiveActivitiesAndRewards(savedDraft.mPositiveActivitiesAndRewards);
+    if (savedDraft.mViolationsAndSanctions !== undefined)
+      setMViolationsAndSanctions(savedDraft.mViolationsAndSanctions);
+    if (savedDraft.rDutyLocation !== undefined) setRDutyLocation(savedDraft.rDutyLocation);
+    if (savedDraft.rAreaCondition !== undefined) setRAreaCondition(savedDraft.rAreaCondition);
+    if (savedDraft.rVulnerableCategory !== undefined) setRVulnerableCategory(savedDraft.rVulnerableCategory);
+    if (savedDraft.rRights && typeof savedDraft.rRights === 'object') setRRights(savedDraft.rRights);
+    if (savedDraft.rProtectionIssues !== undefined) setRProtectionIssues(savedDraft.rProtectionIssues);
+    if (savedDraft.rUrgentNotes !== undefined) setRUrgentNotes(savedDraft.rUrgentNotes);
+  }, []);
+
+  // Active form draft object (persisted automatically to JSON)
+  const activeFormDraftPayload = useMemo(
+    () => ({
+      activeFormType,
+      fStudentId,
+      studentName: selectedStudent?.name || '',
+      fDate,
+      fTime,
+      fCaretakerName,
+      fIncidentLocation,
+      fIncidentDescription,
+      fStatements,
+      fObservedBehavior,
+      fWitnesses,
+      fInitialActions,
+      cMainProblem,
+      cProblemCause,
+      cImpactPhysical,
+      cImpactPsychological,
+      cImpactSocial,
+      cImpactSpiritual,
+      cGeneralGoal,
+      cSpecificGoals,
+      cPlannedActivities,
+      cInterventionsExecuted,
+      cMonevMethods,
+      cMonevW1,
+      cMonevW2,
+      cMonevW3,
+      cMonevW4,
+      cMonevW5,
+      cTermBio,
+      cTermPsy,
+      cTermSoc,
+      cTermSpi,
+      cConclusion,
+      mMonevNumber,
+      mMonthYear,
+      mScores,
+      mProblemDesc,
+      mProblemCause,
+      mProblemEffect,
+      mActionsTaken,
+      mFollowUp,
+      mPositiveActivitiesAndRewards,
+      mViolationsAndSanctions,
+      rDutyLocation,
+      rAreaCondition,
+      rVulnerableCategory,
+      rRights,
+      rProtectionIssues,
+      rUrgentNotes,
+    }),
+    [
+      activeFormType,
+      fStudentId,
+      selectedStudent,
+      fDate,
+      fTime,
+      fCaretakerName,
+      fIncidentLocation,
+      fIncidentDescription,
+      fStatements,
+      fObservedBehavior,
+      fWitnesses,
+      fInitialActions,
+      cMainProblem,
+      cProblemCause,
+      cImpactPhysical,
+      cImpactPsychological,
+      cImpactSocial,
+      cImpactSpiritual,
+      cGeneralGoal,
+      cSpecificGoals,
+      cPlannedActivities,
+      cInterventionsExecuted,
+      cMonevMethods,
+      cMonevW1,
+      cMonevW2,
+      cMonevW3,
+      cMonevW4,
+      cMonevW5,
+      cTermBio,
+      cTermPsy,
+      cTermSoc,
+      cTermSpi,
+      cConclusion,
+      mMonevNumber,
+      mMonthYear,
+      mScores,
+      mProblemDesc,
+      mProblemCause,
+      mProblemEffect,
+      mActionsTaken,
+      mFollowUp,
+      mPositiveActivitiesAndRewards,
+      mViolationsAndSanctions,
+      rDutyLocation,
+      rAreaCondition,
+      rVulnerableCategory,
+      rRights,
+      rProtectionIssues,
+      rUrgentNotes,
+    ]
+  );
+
+  // Auto-save form draft to JSON whenever fields change
+  useEffect(() => {
+    saveKemensosDraftJSON(activeFormDraftPayload);
+    setLastJsonSavedAt(new Date().toISOString());
+  }, [activeFormDraftPayload]);
+
+  // Also ensure logRecords are persisted to structured JSON archive whenever logRecords change
+  useEffect(() => {
+    saveKemensosLogRecords(logRecords);
+    setLastJsonSavedAt(new Date().toISOString());
+  }, [logRecords]);
 
   // Total Indicator Calculations
   const indicatorStats = useMemo(() => {
@@ -928,22 +1173,111 @@ export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
     }
 
     onSaveLogRecord(recordToSave, !!editingRecord);
-    onShowToast('Tersimpan', `Catatan ${recordToSave.id} berhasil disimpan ke database.`, 'success');
+    setLastJsonSavedAt(new Date().toISOString());
+    onShowToast('Tersimpan ke JSON', `Catatan ${recordToSave.id} berhasil disimpan ke database JSON.`, 'success');
     setEditingRecord(null);
+    return recordToSave;
   };
 
-  // Print PDF
+  // Print PDF with custom print & signatory config
   const handlePrintPDF = (record: KemensosLogRecord) => {
+    const caretakerFallback = (record as any).caretakerName || (record as any).peksosName || fCaretakerName;
+    const printCfg = buildCustomPrintConfig(caretakerFallback);
     if (record.type === 'temuan_peserta_didik') {
-      generateKemensosFindingPDF(record, config);
+      generateKemensosFindingPDF(record, config, printCfg);
     } else if (record.type === 'penanganan_kasus') {
-      generateKemensosCasePDF(record, config);
+      generateKemensosCasePDF(record, config, printCfg);
     } else if (record.type === 'monitoring_perkembangan') {
-      generateKemensosMonevPDF(record, config);
+      generateKemensosMonevPDF(record, config, printCfg);
     } else if (record.type === 'rapid_assessment') {
-      generateKemensosRapidAssessmentPDF(record, config);
+      generateKemensosRapidAssessmentPDF(record, config, printCfg);
     }
-    onShowToast('Mencetak PDF', 'Dokumen resmi Kemensos berhasil dihasilkan.', 'success');
+    onShowToast('Mencetak PDF Kustom', 'Dokumen resmi Kemensos berhasil dihasilkan sesuai pengaturan kustom.', 'success');
+  };
+
+  const handleSaveAndPrint = (e: React.FormEvent) => {
+    const saved = handleSubmitForm(e);
+    if (saved) {
+      handlePrintPDF(saved);
+    }
+  };
+
+  const handleSaveAndDownloadJSON = (e: React.FormEvent) => {
+    const saved = handleSubmitForm(e);
+    if (saved) {
+      downloadSingleKemensosRecordJSON(saved, config);
+      onShowToast('File JSON Diunduh', `Dokumen ${saved.id} berhasil disimpan & diunduh ke file .json`, 'success');
+    }
+  };
+
+  // JSON Archive Computed Preview
+  const currentJsonArchivePreview = useMemo(() => {
+    if (jsonViewerMode === 'active_draft') {
+      return {
+        schemaVersion: '1.0.0',
+        savedAt: lastJsonSavedAt,
+        storageKey: 'sr_kemensos_form_draft_json',
+        activeFormDraft: activeFormDraftPayload,
+      };
+    }
+    if (jsonViewerMode === 'category_archive') {
+      return buildKemensosJSONArchive(filteredRecords, config);
+    }
+    return buildKemensosJSONArchive(logRecords, config, activeFormDraftPayload);
+  }, [jsonViewerMode, lastJsonSavedAt, activeFormDraftPayload, filteredRecords, logRecords, config]);
+
+  const handleDownloadAllKemensosJSON = () => {
+    downloadKemensosRecordsJSON(logRecords, config, {
+      categoryLabel: 'Semua_Modul7',
+      activeFormDraft: activeFormDraftPayload,
+    });
+    onShowToast(
+      'Arsip JSON Diunduh',
+      `Seluruh ${logRecords.length} dokumen Pencatatan Kemensos & draft aktif berhasil diunduh ke file .json`,
+      'success'
+    );
+  };
+
+  const handleDownloadCategoryKemensosJSON = () => {
+    downloadKemensosRecordsJSON(filteredRecords, config, {
+      categoryLabel: activeFormType,
+    });
+    onShowToast(
+      'JSON Kategori Diunduh',
+      `${filteredRecords.length} dokumen kategori ${activeFormType} berhasil diunduh ke file .json`,
+      'success'
+    );
+  };
+
+  const handleCopyJsonToClipboard = () => {
+    navigator.clipboard.writeText(JSON.stringify(currentJsonArchivePreview, null, 2));
+    onShowToast('JSON Disalin', 'Struktur JSON Pencatatan Kemensos berhasil disalin ke clipboard.', 'success');
+  };
+
+  const handleImportKemensosJSONFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const content = String(ev.target?.result || '');
+      const result = importKemensosRecordsJSON(content, logRecords);
+      if (result.success) {
+        if (onReplaceAllLogRecords) {
+          onReplaceAllLogRecords(result.mergedRecords);
+        } else {
+          result.mergedRecords.forEach((rec) => {
+            const exists = logRecords.some((r) => r.id === rec.id);
+            onSaveLogRecord(rec, exists);
+          });
+        }
+        setLastJsonSavedAt(new Date().toISOString());
+        onShowToast('Impor JSON Berhasil', result.message, 'success');
+      } else {
+        onShowToast('Gagal Impor JSON', result.message, 'error');
+      }
+      if (jsonFileInputRef.current) jsonFileInputRef.current.value = '';
+    };
+    reader.readAsText(file);
   };
 
   // Delete Record
@@ -954,33 +1288,206 @@ export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
     );
     if (confirm) {
       onDeleteLogRecord(id);
-      onShowToast('Dihapus', 'Catatan Kemensos berhasil dihapus.', 'info');
+      onShowToast('Dihapus dari JSON', 'Catatan Kemensos berhasil dihapus dari penyimpanan JSON.', 'info');
     }
   };
+
+  const countsByType = useMemo(
+    () => ({
+      temuan: logRecords.filter((r) => r.type === 'temuan_peserta_didik').length,
+      kasus: logRecords.filter((r) => r.type === 'penanganan_kasus').length,
+      monev: logRecords.filter((r) => r.type === 'monitoring_perkembangan').length,
+      rapid: logRecords.filter((r) => r.type === 'rapid_assessment').length,
+    }),
+    [logRecords]
+  );
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Header Banner */}
       <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-red-950 text-white rounded-3xl p-5 sm:p-6 shadow-xl border border-slate-700 relative overflow-hidden flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="space-y-1 z-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/20 text-red-300 border border-red-500/30 text-xs font-black uppercase tracking-wider">
-            <Sparkles className="w-3.5 h-3.5" />
-            Pencatatan Modul 7 Kemensos RI (2026)
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/20 text-red-300 border border-red-500/30 text-xs font-black uppercase tracking-wider">
+              <Sparkles className="w-3.5 h-3.5" />
+              Pencatatan Modul 7 Kemensos RI (2026)
+            </div>
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+              <Database className="w-3.5 h-3.5" />
+              Auto-Save JSON Aktif ({new Date(lastJsonSavedAt).toLocaleTimeString('id-ID')})
+            </div>
           </div>
           <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-            Pencatatan & Reporting Asrama Sekolah Rakyat
+            Pencatatan & Reporting Asrama Sekolah Rakyat (Tersimpan di JSON)
           </h2>
           <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
-            Formulir baku pengasuhan asrama terintegrasi. Semua kolom dapat diisi secara manual online atau otomatis menggunakan Auto-Fill. Hasil pengisian dapat langsung dicetak ke PDF format resmi Kemensos.
+            Seluruh pengisian formulir (Temuan Siswa, Penanganan Kasus Lampiran 7, Monev 59 Indikator Lampiran 4, & Rapid Assessment Lampiran 3) otomatis tersimpan ke dalam database JSON dan dapat diekspor/diimpor kapan saja.
           </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0 z-10">
           <div className="bg-white/10 backdrop-blur-md px-4 py-2.5 rounded-2xl border border-white/10 text-center">
-            <span className="text-[10px] uppercase tracking-wider text-slate-300 font-bold block">Total Dokumen</span>
-            <span className="text-lg font-black text-amber-400">{logRecords.length} Records</span>
+            <span className="text-[10px] uppercase tracking-wider text-slate-300 font-bold block">Arsip JSON Kemensos</span>
+            <span className="text-lg font-black text-amber-400">{logRecords.length} Dokumen</span>
           </div>
         </div>
+      </div>
+
+      {/* PANEL DATABASE & ARSIP JSON PENCATATAN KEMENSOS */}
+      <div className="bg-white rounded-3xl border border-emerald-200 shadow-sm p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-black uppercase tracking-wider">
+                <Database className="w-3.5 h-3.5" />
+                Penyimpanan JSON Pencatatan Kemensos
+              </span>
+              <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
+                Key: sr_kemensos_records_json &amp; sr_kemensos_form_draft_json
+              </span>
+            </div>
+            <p className="text-xs text-slate-600">
+              Setiap dokumen yang disimpan maupun draft formulir yang sedang diisi otomatis tersimpan dalam format JSON terstruktur dan terhubung dengan Profil Siswa &amp; Backup Utama.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={jsonFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleImportKemensosJSONFile}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={handleDownloadAllKemensosJSON}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Unduh Semua JSON ({logRecords.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadCategoryKemensosJSON}
+              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Unduh JSON Kategori Ini ({filteredRecords.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => jsonFileInputRef.current?.click()}
+              className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Impor / Restore JSON</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowJsonViewer((prev) => !prev)}
+              className={`px-3.5 py-2 rounded-xl font-extrabold text-xs flex items-center gap-1.5 border transition cursor-pointer ${
+                showJsonViewer
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+              }`}
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              <span>{showJsonViewer ? 'Tutup Struktur JSON' : 'Lihat / Salin JSON'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Summary Counters in JSON */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center justify-between">
+            <div>
+              <span className="text-[10px] font-bold uppercase text-slate-500 block">1. Temuan Siswa</span>
+              <span className="text-sm font-black text-slate-900">{countsByType.temuan} Dokumen JSON</span>
+            </div>
+            <ClipboardList className="w-4 h-4 text-amber-500" />
+          </div>
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center justify-between">
+            <div>
+              <span className="text-[10px] font-bold uppercase text-slate-500 block">2. Penanganan Kasus</span>
+              <span className="text-sm font-black text-slate-900">{countsByType.kasus} Dokumen JSON</span>
+            </div>
+            <BookOpen className="w-4 h-4 text-emerald-500" />
+          </div>
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center justify-between">
+            <div>
+              <span className="text-[10px] font-bold uppercase text-slate-500 block">3. Monev 59 Indikator</span>
+              <span className="text-sm font-black text-slate-900">{countsByType.monev} Dokumen JSON</span>
+            </div>
+            <BarChart2 className="w-4 h-4 text-blue-500" />
+          </div>
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center justify-between">
+            <div>
+              <span className="text-[10px] font-bold uppercase text-slate-500 block">4. Rapid Assessment</span>
+              <span className="text-sm font-black text-slate-900">{countsByType.rapid} Dokumen JSON</span>
+            </div>
+            <ShieldCheck className="w-4 h-4 text-purple-500" />
+          </div>
+        </div>
+
+        {/* Live Raw JSON Structure Viewer */}
+        {showJsonViewer && (
+          <div className="bg-slate-950 text-slate-100 rounded-2xl p-4 border border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setJsonViewerMode('all_archive')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    jsonViewerMode === 'all_archive'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Seluruh Arsip Kemensos ({logRecords.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setJsonViewerMode('category_archive')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    jsonViewerMode === 'category_archive'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Kategori Aktif ({filteredRecords.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setJsonViewerMode('active_draft')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    jsonViewerMode === 'active_draft'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Draft Form Sedang Diisi (Live JSON)
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCopyJsonToClipboard}
+                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Salin Kode JSON</span>
+              </button>
+            </div>
+
+            <pre className="text-[11px] font-mono text-emerald-300 overflow-x-auto max-h-80 leading-relaxed">
+              {JSON.stringify(currentJsonArchivePreview, null, 2)}
+            </pre>
+          </div>
+        )}
       </div>
 
       {/* TABS SWITCHER: 4 FORM TYPES */}
@@ -1797,6 +2304,268 @@ export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
             </div>
           )}
 
+          {/* INLINE PANEL: OPSI KUSTOM CETAK PDF & PENANDATANGAN KEMENSOS */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200">
+              <div>
+                <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
+                  <Printer className="w-4 h-4 text-red-600" />
+                  <span>Pengaturan Kustom Cetak PDF & Pejabat Penandatangan (Seluruh Formulir Kemensos)</span>
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Sesuaikan Kop Surat, Judul Dokumen, Kota/Tanggal Cetak, Catatan Tambahan, dan Jumlah/Nama Pejabat Penandatangan sebelum mencetak PDF.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shrink-0">
+                {(
+                  [
+                    { id: 'single', label: '1 TTD (Kanan)' },
+                    { id: 'dual', label: '2 TTD (Kiri & Kanan)' },
+                    { id: 'triple', label: '3 TTD (+Mengesahkan)' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setCpSignatureMode(m.id)}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      cpSignatureMode === m.id
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Row 1: Kop Surat & Judul Kustom */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Kop Surat Baris Atas (Kementerian / Instansi Induk)
+                </label>
+                <textarea
+                  rows={2}
+                  value={cpKopKiri}
+                  onChange={(e) => setCpKopKiri(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-medium"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Kop Surat Baris Bawah (Nama Sekolah Rakyat / Sentra / Alamat)
+                </label>
+                <textarea
+                  rows={2}
+                  value={cpKopKanan}
+                  onChange={(e) => setCpKopKanan(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-medium"
+                />
+              </div>
+            </div>
+
+            {/* Row 2: Custom Title, Subtitle, City, Date, Custom Note */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Judul Dokumen Kustom (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={cpCustomTitle}
+                  onChange={(e) => setCpCustomTitle(e.target.value)}
+                  placeholder="Kosongkan untuk judul standar..."
+                  className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Sub-Judul / Lampiran Kustom (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={cpCustomSubtitle}
+                  onChange={(e) => setCpCustomSubtitle(e.target.value)}
+                  placeholder="Kosongkan untuk subjudul standar..."
+                  className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Kota Penandatanganan
+                </label>
+                <input
+                  type="text"
+                  value={cpCity}
+                  onChange={(e) => setCpCity(e.target.value)}
+                  placeholder="Palembang"
+                  className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Tanggal Cetak TTD (Opsional)
+                </label>
+                <input
+                  type="date"
+                  value={cpPrintDate}
+                  onChange={(e) => setCpPrintDate(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs"
+                />
+              </div>
+            </div>
+
+            {/* Row 3: Signatories Configuration */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {/* Right Signer (Always active) */}
+              <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2">
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 inline-block">
+                  Penandatangan Utama (Kanan)
+                </span>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500">Jabatan Penandatangan Kanan</label>
+                  <input
+                    type="text"
+                    value={cpRightTitle}
+                    onChange={(e) => setCpRightTitle(e.target.value)}
+                    placeholder="Wali Asuh / Pekerja Sosial"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500">Nama Lengkap & Gelar (Kosong = Otomatis Pengisi Form)</label>
+                  <input
+                    type="text"
+                    value={cpRightName}
+                    onChange={(e) => setCpRightName(e.target.value)}
+                    placeholder={fCaretakerName || 'Otomatis sesuai nama pengisi form'}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500">NIP / NRP / ID Petugas</label>
+                  <input
+                    type="text"
+                    value={cpRightNip}
+                    onChange={(e) => setCpRightNip(e.target.value)}
+                    placeholder="NIP. ...................."
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* Left Signer (Active in dual & triple) */}
+              {(cpSignatureMode === 'dual' || cpSignatureMode === 'triple') && (
+                <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200 inline-block">
+                    Penandatangan Kiri (Mengetahui)
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500">Label Atas</label>
+                      <input
+                        type="text"
+                        value={cpLeftLabel}
+                        onChange={(e) => setCpLeftLabel(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500">Jabatan Kiri</label>
+                      <input
+                        type="text"
+                        value={cpLeftTitle}
+                        onChange={(e) => setCpLeftTitle(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500">Nama Pejabat Kiri</label>
+                    <input
+                      type="text"
+                      value={cpLeftName}
+                      onChange={(e) => setCpLeftName(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500">NIP Pejabat Kiri</label>
+                    <input
+                      type="text"
+                      value={cpLeftNip}
+                      onChange={(e) => setCpLeftNip(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Center Signer (Active in triple) */}
+              {cpSignatureMode === 'triple' && (
+                <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200 inline-block">
+                    Penandatangan Tengah / Bawah (Mengesahkan)
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500">Label Pengesahan</label>
+                      <input
+                        type="text"
+                        value={cpCenterLabel}
+                        onChange={(e) => setCpCenterLabel(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500">Jabatan Pengesah</label>
+                      <input
+                        type="text"
+                        value={cpCenterTitle}
+                        onChange={(e) => setCpCenterTitle(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500">Nama Pejabat Pengesah</label>
+                    <input
+                      type="text"
+                      value={cpCenterName}
+                      onChange={(e) => setCpCenterName(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500">NIP Pejabat Pengesah</label>
+                    <input
+                      type="text"
+                      value={cpCenterNip}
+                      onChange={(e) => setCpCenterNip(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Custom Footer / Extra Note */}
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Catatan Tambahan / Tembusan di Bawah Dokumen PDF (Opsional)
+              </label>
+              <input
+                type="text"
+                value={cpCustomNote}
+                onChange={(e) => setCpCustomNote(e.target.value)}
+                placeholder="Contoh: Tembusan: 1. Kepala Sentra Budi Perkasa Palembang  2. Arsip Keasramaan..."
+                className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs"
+              />
+            </div>
+          </div>
+
           {/* Form Actions (Inline Buttons) */}
           <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
@@ -1809,29 +2578,47 @@ export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleSaveAndDownloadJSON}
+                className="px-4 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-md transition active:scale-95 flex items-center gap-2 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Simpan &amp; Unduh .JSON</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSaveAndPrint}
+                className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs shadow-md transition active:scale-95 flex items-center gap-2 cursor-pointer"
+              >
+                <Printer className="w-4 h-4 text-amber-400" />
+                <span>Simpan &amp; Langsung Cetak PDF Kustom</span>
+              </button>
+
               <button
                 type="submit"
                 className="px-6 py-3 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-black text-xs shadow-lg shadow-red-600/30 transition active:scale-95 flex items-center gap-2 cursor-pointer"
               >
                 <Check className="w-4 h-4" />
-                <span>Simpan Pencatatan Kemensos</span>
+                <span>Simpan Pencatatan Kemensos (JSON)</span>
               </button>
             </div>
           </div>
         </form>
       </div>
 
-      {/* SECTION 2: SAVED DOCUMENT RECORDS LIST & ONE-CLICK PDF PRINTING */}
+      {/* SECTION 2: SAVED DOCUMENT RECORDS LIST & ONE-CLICK PDF / JSON */}
       <div className="space-y-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div>
             <h3 className="font-extrabold text-slate-900 text-base flex items-center gap-2">
               <FileCheck2 className="w-5 h-5 text-red-600" />
-              Daftar Catatan & Dokumen Tersimpan ({filteredRecords.length})
+              Daftar Catatan &amp; Dokumen Tersimpan di JSON ({filteredRecords.length})
             </h3>
             <p className="text-xs text-slate-500">
-              Dokumen siap dicetak langsung ke format PDF resmi Kementerian Sosial RI.
+              Dokumen tersimpan otomatis dalam database JSON dan siap dicetak ke PDF resmi Kemensos RI atau diunduh per file .JSON.
             </p>
           </div>
 
@@ -1853,7 +2640,7 @@ export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
             <div className="col-span-full py-12 text-center bg-white rounded-3xl border border-slate-200 p-8 space-y-2">
               <ClipboardList className="w-10 h-10 text-slate-300 mx-auto" />
               <p className="font-extrabold text-slate-700 text-sm">Belum Ada Dokumen Tersimpan pada Kategori Ini</p>
-              <p className="text-xs text-slate-400">Gunakan form di atas dan klik &quot;Simpan Pencatatan Kemensos&quot;.</p>
+              <p className="text-xs text-slate-400">Gunakan form di atas dan klik &quot;Simpan Pencatatan Kemensos (JSON)&quot;.</p>
             </div>
           ) : (
             filteredRecords.map((r: any) => {
@@ -1867,8 +2654,8 @@ export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full border border-slate-200">
-                        {r.id}
+                      <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                        JSON • {r.id}
                       </span>
                       <span className="text-[11px] font-semibold text-slate-400">
                         {rDate}
@@ -1889,14 +2676,27 @@ export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
                     </p>
                   </div>
 
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1.5">
                     <button
                       type="button"
                       onClick={() => handlePrintPDF(r)}
-                      className="flex-1 py-2 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
+                      className="flex-1 py-2 px-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs flex items-center justify-center gap-1 shadow-sm transition active:scale-95 cursor-pointer"
                     >
                       <Printer className="w-3.5 h-3.5" />
                       <span>Cetak PDF</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        downloadSingleKemensosRecordJSON(r, config);
+                        onShowToast('JSON Diunduh', `File JSON dokumen ${r.id} berhasil diunduh.`, 'success');
+                      }}
+                      className="py-2 px-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-extrabold text-xs flex items-center justify-center gap-1 transition cursor-pointer"
+                      title="Unduh File .JSON Dokumen Ini"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>.JSON</span>
                     </button>
 
                     <button

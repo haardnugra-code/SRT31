@@ -222,14 +222,28 @@ export const LetterGeneratorTab: React.FC<LetterGeneratorTabProps> = ({
     'Demikian surat ini kami sampaikan dengan sebenarnya. Atas perhatian, arahan, dan perkenan Bapak/Ibu, kami ucapkan terima kasih.'
   );
 
-  // Signatures
-  const [signatureAuthorLabel, setSignatureAuthorLabel] = useState<string>('Wali Asuh / Pemohon,');
+  // Signatures & Custom Print Options
+  const [signatureMode, setSignatureMode] = useState<'single' | 'dual' | 'triple'>('dual');
+  const [signatureAuthorLabel, setSignatureAuthorLabel] = useState<string>('Hormat Kami,');
+  const [acknowledgementLabel, setAcknowledgementLabel] = useState<string>('Mengetahui,');
   const [acknowledgementName, setAcknowledgementName] = useState<string>(config.waliAsrama || 'HISNUL HASHIN, SE');
   const [acknowledgementNip, setAcknowledgementNip] = useState<string>(config.waliAsramaNip || 'NIP. 197406262025211027');
   const [acknowledgementTitle, setAcknowledgementTitle] = useState<string>(config.waliAsramaTitle || 'Wali Asrama Mandiri');
+  const [approvalLabel, setApprovalLabel] = useState<string>('Menyetujui / Mengesahkan,');
   const [approvalName, setApprovalName] = useState<string>(config.kepalaSekolah || 'YUNI ARSI, S.Pd');
   const [approvalNip, setApprovalNip] = useState<string>(config.kepalaSekolahNip || 'NIP. 197206051999032002');
-  const [approvalTitle, setApprovalTitle] = useState<string>('Kepala Sekolah Rakyat 31');
+  const [approvalTitle, setApprovalTitle] = useState<string>(config.kepalaSekolahTitle || 'Kepala Sekolah Rakyat 31 (Kemensos RI)');
+  const [customKopKiri, setCustomKopKiri] = useState<string>(
+    config.kopKiri || 'KEMENTERIAN SOSIAL REPUBLIK INDONESIA\nBADAN PENDIDIKAN PENELITIAN DAN PENYULUHAN SOSIAL\nSEKOLAH RAKYAT 31 PALEMBANG'
+  );
+  const [customKopKanan, setCustomKopKanan] = useState<string>(
+    config.kopKanan || 'Kompleks Balai Budi Perkasa, Jl. Sosial Km. 5, Palembang, Sumatera Selatan\nPos-el: sekolahrakyat31@kemensos.go.id | Asrama Mandiri Terpadu'
+  );
+  const [customDocumentTitle, setCustomDocumentTitle] = useState<string>('');
+  const [customDocumentSubtitle, setCustomDocumentSubtitle] = useState<string>('');
+  const [customFooterNote, setCustomFooterNote] = useState<string>(
+    'Dokumen resmi Sekolah Rakyat 31 Palembang - Kemensos RI. Pindai QR untuk verifikasi.'
+  );
 
   // Auto calculate attendance statistics from prayerAttendance
   const calculateAttendanceData = (
@@ -378,12 +392,15 @@ export const LetterGeneratorTab: React.FC<LetterGeneratorTabProps> = ({
     if (type === 'laporan_kemensos_periodik') {
       setLetterNumber(`B-${randomCode}/SR.31/KS.01.02/${month}/${year}`);
       setSubject('Laporan Periodik Keasramaan & Pembinaan Peserta Didik (Kemensos RI)');
+      setCustomDocumentTitle('LAPORAN PERIODIK KEASRAMAAN & PEMBINAAN PESERTA DIDIK');
+      setCustomDocumentSubtitle('Standar Pelaporan Resmi Kementerian Sosial RI & Sekolah Rakyat 31 Palembang');
       setRecipientName('Kepala Sekolah Rakyat 31 Palembang (Kemensos RI)');
       setRecipientTitle('Kuasa Pengguna Anggaran / Pimpinan Satker');
       setRecipientOffice('Kementerian Sosial Republik Indonesia');
       setRecipientAddress('Palembang');
       setEnclosure('1 (Satu) Berkas Buku Laporan');
-      setSignatureAuthorLabel('Pembuat Laporan / Wali Asuh,');
+      setSignatureMode('triple');
+      setSignatureAuthorLabel('Hormat Kami,');
       setBodyIntro('Sebagai bentuk akuntabilitas kinerja pembinaan keasramaan, monitoring kedisiplinan ibadah santri berbasis AI Face Recognition, dan tata kelola asrama sesuai SPM Kementerian Sosial RI, bersama ini kami sampaikan Laporan Periodik Keasramaan:');
       setBodyMain('Seluruh kegiatan pembinaan karakter, pendampingan ibadah sholat 5 waktu berjamaah dengan verifikasi biometrik wajah AI, apel harian, dan pemantauan kebersihan asrama berlangsung tertib sesuai ketentuan SOP Kemensos RI.');
       setBodyClosing('Demikian Laporan Periodik Keasramaan ini kami sampaikan dengan sebenarnya sebagai bahan pertanggungjawaban program dan perumusan kebijakan pimpinan Sekolah Rakyat Kementerian Sosial RI.');
@@ -391,100 +408,147 @@ export const LetterGeneratorTab: React.FC<LetterGeneratorTabProps> = ({
     } else if (type === 'berita_acara_insiden_kemensos') {
       setLetterNumber(`BA-${randomCode}/SR.31/PS.02.01/${month}/${year}`);
       setSubject(studentName ? `Berita Acara Penanganan Insiden Keasramaan a.n. ${studentName}` : 'Berita Acara Penanganan Insiden / Kasus Khusus Keasramaan (Kemensos RI)');
+      setCustomDocumentTitle('BERITA ACARA PENANGANAN INSIDEN / KASUS KHUSUS KEASRAMAAN');
+      setCustomDocumentSubtitle('Standar Operasional Penanganan Kasus Kementerian Sosial RI & Sekolah Rakyat');
       setRecipientName('Kepala Sekolah Rakyat 31 & Wali Asrama Mandiri');
       setRecipientTitle('Tim Disiplin & Pengasuhan Asrama');
       setRecipientOffice('Sekolah Rakyat 31 Palembang (Kemensos RI)');
       setRecipientAddress('di Tempat');
       setEnclosure('1 (Satu) Berkas');
-      setSignatureAuthorLabel('Petugas Pencatat / Wali Asuh,');
-      setBodyIntro('Pada hari ini telah dilaksanakan penanganan, klarifikasi fakta, dan mediasi terhadap kasus kedisiplinan/insiden peserta didik di Lingkungan Asrama Sekolah Rakyat 31 Palembang berpedoman pada SOP Penanganan Kasus Kementerian Sosial RI:');
-      setBodyMain(studentName ? `Peserta didik ananda ${studentName} (${studentClass} / ${studentDorm}) telah mendapatkan penanganan persuasif dan pendampingan psikososial atas insiden yang terjadi.` : 'Telah dilakukan penanganan insiden keasramaan secara terpadu sesuai standar pekerja sosial dan SOP perlindungan anak.');
+      setSignatureMode('dual');
+      setSignatureAuthorLabel('Petugas Pencatat,');
+      setBodyIntro('Dengan hormat,');
+      setBodyMain(studentName ? `Pada hari ini telah dilaksanakan penanganan, klarifikasi fakta, dan mediasi terhadap kasus kedisiplinan/insiden peserta didik ananda ${studentName} (${studentClass} / ${studentDorm}) di Lingkungan Asrama Sekolah Rakyat 31 Palembang berpedoman pada SOP Penanganan Kasus Kementerian Sosial RI:` : 'Pada hari ini telah dilaksanakan penanganan, klarifikasi fakta, dan mediasi terhadap kasus kedisiplinan/insiden peserta didik di Lingkungan Asrama Sekolah Rakyat 31 Palembang berpedoman pada SOP Penanganan Kasus Kementerian Sosial RI:');
       setActionsTaken('1. Wawancara mendalam dan pendampingan psikososial oleh Wali Asuh.\n2. Penandatanganan komitmen pemulihan perilaku dan restorative justice.\n3. Rujukan konsultasi lanjutan bersama Guru BK / Pekerja Sosial.');
       setFollowUpActions('Pengawasan intensif pada lembar monitoring harian dan koordinasi berkala bersama Wali Asrama Mandiri.');
     } else if (type === 'berita_acara_presensi') {
       setLetterNumber(`SR31/BA-ABSEN/${month}/${year}/${randomCode}`);
+      setCustomDocumentTitle('');
+      setCustomDocumentSubtitle('');
       setRecipientName('Wali Asrama Mandiri & Kepala Sekolah');
       setRecipientTitle('Pimpinan Lembaga & Manajemen Keasramaan');
       setRecipientOffice('Sekolah Rakyat 31 Palembang');
       setRecipientAddress('di Tempat');
       setEnclosure('1 (Satu) Berkas Lembar Presensi');
-      setSignatureAuthorLabel('Pembuat Berita Acara / Pembina Presensi,');
+      setSignatureMode('dual');
+      setSignatureAuthorLabel('Pembuat Berita Acara,');
       calculateAttendanceData(attendanceDate, attendanceSession, attendanceTargetClass, attendanceTargetDorm);
     } else if (type === 'peringatan_ketidakhadiran') {
       setLetterNumber(`SR31/SP-ABSEN/${month}/${year}/${randomCode}`);
+      setCustomDocumentTitle('');
+      setCustomDocumentSubtitle('');
       setSubject(studentName ? `Surat Pemberitahuan & Peringatan Ketidakhadiran Ibadah a.n. ${studentName}` : 'Surat Pemberitahuan & Peringatan Ketidakhadiran Ibadah Santri');
       setRecipientName(studentParentName ? `Bpk/Ibu ${studentParentName}` : 'Bapak/Ibu Orang Tua / Wali Siswa');
       setRecipientTitle('Orang Tua / Wali Santri');
       setRecipientAddress('di Tempat');
       setEnclosure('-');
-      setSignatureAuthorLabel('Wali Asuh Pendamping,');
+      setSignatureMode('dual');
+      setSignatureAuthorLabel('Hormat Kami,');
       setBodyIntro('Sehubungan dengan hasil evaluasi dan rekapitulasi data presensi terpadu (Face Recognition Biometrik & Presensi Asrama) Sekolah Rakyat 31 Palembang, bersama ini kami sampaikan pemberitahuan kedisiplinan putra/putri Bapak/Ibu:');
       setBodyMain(studentName ? `Berdasarkan pencatatan presensi deteksi wajah dan barcode asrama, ananda ${studentName} (${studentClass} / ${studentDorm}) tercatat tidak mengikuti kegiatan ibadah sholat berjamaah tanpa keterangan sah.` : 'Berdasarkan rekapitulasi sistem presensi, santri tercatat beberapa kali alpa sholat berjamaah.');
       setActionsTaken('1. Bimbingan konseling dan kontrak komitmen kedisiplinan oleh Wali Asuh.\n2. Sanksi edukatif keagamaan berupa penambahan hafalan surat pendek / wirid.\n3. Pemantauan intensif di buku jurnal harian santri.');
       setFollowUpActions('Dimohon kerjasama dan perhatian Bapak/Ibu selaku orang tua/wali untuk turut memberikan nasihat dan motivasi kepada ananda agar senantiasa disiplin dan taat terhadap tata tertib ibadah keasramaan.');
     } else if (type === 'kronologi_kasus_psikologi') {
       setLetterNumber(`SR31/KRON-PSI/${month}/${year}/${randomCode}`);
+      setCustomDocumentTitle('');
+      setCustomDocumentSubtitle('');
       setSubject(studentName ? `Laporan Kronologi Kasus & Analisis Psikologis Ananda ${studentName}` : 'Laporan Kronologi Kasus & Analisis Psikologis Peserta Didik');
       setRecipientName('Kepala Sekolah Rakyat 31 & Wali Asrama Mandiri');
       setRecipientTitle('Pimpinan Keasramaan & Tim Pengasuhan');
       setEnclosure('1 (Satu) Berkas');
+      setSignatureMode('dual');
+      setSignatureAuthorLabel('Hormat Kami,');
+      setBodyIntro('Dengan hormat,');
+      setBodyMain('Sehubungan dengan pendampingan dan pembinaan keasramaan di Sekolah Rakyat 31 Palembang, bersama ini kami sampaikan laporan kronologi kejadian serta analisis psikologis perkembangan peserta didik:');
     } else if (type === 'pengajuan_barang') {
       setLetterNumber(`SR31/LOGISTIK/${month}/${year}/${randomCode}`);
+      setCustomDocumentTitle('');
+      setCustomDocumentSubtitle('');
       setSubject('Permohonan Pengadaan Sarana & Kebutuhan Logistik Asrama');
       setRecipientName(config.waliAsrama || 'HISNUL HASHIN, SE');
       setRecipientTitle('Wali Asrama Mandiri');
       setRecipientOffice('Sekolah Rakyat 31 Palembang');
       setEnclosure('1 (Satu) Lembar Rincian');
+      setSignatureMode('dual');
+      setSignatureAuthorLabel('Pemohon,');
       setBodyMain('Bersama surat ini, kami selaku Wali Asuh mengajukan permohonan pengadaan sarana, prasarana, dan kebutuhan logistik kamar/asrama demi kelancaran pembinaan dan kenyamanan siswa sebagai berikut:');
     } else if (type === 'izin_kerja_staf') {
       setLetterNumber(`SR31/IZIN-STAF/${month}/${year}/${randomCode}`);
+      setCustomDocumentTitle('');
+      setCustomDocumentSubtitle('');
       setSubject(`Permohonan Izin Tidak Hadir / Piket Asrama a.n. ${authorName}`);
       setRecipientName(config.waliAsrama || 'HISNUL HASHIN, SE');
       setRecipientTitle('Wali Asrama Mandiri');
       setRecipientOffice('Sekolah Rakyat 31 Palembang');
       setEnclosure('-');
+      setSignatureMode('single');
+      setSignatureAuthorLabel('Hormat Saya,');
+      setBodyMain('Saya yang bertanda tangan di bawah ini:');
     } else if (type === 'permohonan') {
       setLetterNumber(`SR31/MOHON/${month}/${year}/${randomCode}`);
+      setCustomDocumentTitle('');
+      setCustomDocumentSubtitle('');
       setSubject('Permohonan Pelaksanaan Kegiatan Pembinaan Keasramaan Siswa');
       setRecipientName('Kepala Sekolah Rakyat 31 Palembang');
       setRecipientTitle('Pimpinan Lembaga');
       setEnclosure('-');
+      setSignatureMode('dual');
+      setSignatureAuthorLabel('Hormat Kami,');
       setBodyMain('Sehubungan dengan agenda program peningkatan karakter dan kedisiplinan siswa di asrama, bersama ini kami mengajukan permohonan izin dan dukungan pelaksanaan kegiatan pembinaan keasramaan.');
     } else if (type === 'undangan_ortu') {
       setLetterNumber(`SR31/UND-ORTU/${month}/${year}/${randomCode}`);
+      setCustomDocumentTitle('');
+      setCustomDocumentSubtitle('');
       setSubject(studentName ? `Undangan Konsultasi Perkembangan Siswa Ananda ${studentName}` : 'Undangan Pertemuan Konsultasi Orang Tua Siswa');
       setRecipientName(studentParentName ? `Bpk/Ibu ${studentParentName}` : 'Bapak/Ibu Orang Tua / Wali Siswa');
       setRecipientTitle('Orang Tua / Wali Santri');
       setRecipientAddress('di Tempat');
       setEnclosure('-');
+      setSignatureMode('dual');
+      setSignatureAuthorLabel('Hormat Kami,');
       setBodyMain(`Dalam rangka koordinasi dan evaluasi pembinaan karakter serta kedisiplinan ananda ${studentName || 'peserta didik'} selama berada di asrama, kami mengundang Bapak/Ibu untuk hadir dalam pertemuan konsultasi bersama Tim Wali Asuh dan Guru BK.`);
     } else if (type === 'pernyataan_siswa') {
       setLetterNumber(`SR31/PERNYATAAN/${month}/${year}/${randomCode}`);
+      setCustomDocumentTitle('SURAT PERNYATAAN & KOMITMEN PESERTA DIDIK');
+      setCustomDocumentSubtitle('');
       setSubject(`Surat Pernyataan Kesanggupan & Komitmen Kepatuhan Tata Tertib Siswa`);
       setRecipientName('Wali Asrama & Tim Pengasuhan Asrama');
       setRecipientTitle('Sekolah Rakyat 31 Palembang');
       setEnclosure('-');
+      setSignatureMode('dual');
+      setSignatureAuthorLabel('Yang Membuat Pernyataan,');
       setBodyMain(`Saya yang bertanda tangan di bawah ini berjanji dengan sungguh-sungguh untuk mentaati seluruh tata tertib asrama, memperbaiki sikap kedisiplinan, menjaga sopan santun, serta tidak mengulangi pelanggaran yang pernah dilakukan.`);
     } else if (type === 'keterangan_baik') {
       setLetterNumber(`SR31/KET-BAIK/${month}/${year}/${randomCode}`);
+      setCustomDocumentTitle('SURAT KETERANGAN BERKELAKUAN BAIK');
+      setCustomDocumentSubtitle('');
       setSubject(studentName ? `Surat Keterangan Berkelakuan Baik a.n. ${studentName}` : 'Surat Keterangan Berkelakuan Baik Siswa');
       setRecipientName('Pihak yang Berkepentingan');
       setRecipientTitle('-');
       setRecipientAddress('di Tempat');
       setEnclosure('-');
+      setSignatureMode('dual');
+      setSignatureAuthorLabel('Dikeluarkan oleh,');
       setBodyMain(`Menerangkan dengan sebenarnya bahwa peserta didik tersebut di atas selama menempuh pendidikan dan tinggal di asrama Sekolah Rakyat 31 Palembang telah menunjukkan sikap, etika, dan perilaku yang berkelakuan BAIK serta taat pada peraturan.`);
     } else if (type === 'rujukan_medis_psikologis') {
       setLetterNumber(`SR31/RUJUKAN/${month}/${year}/${randomCode}`);
+      setCustomDocumentTitle('SURAT PENGANTAR RUJUKAN MEDIS / PSIKOLOGIS');
+      setCustomDocumentSubtitle('');
       setSubject(studentName ? `Surat Pengantar Rujukan Layanan Kesehatan / Psikologis a.n. ${studentName}` : 'Surat Pengantar Rujukan Medis / Psikologis');
       setRecipientName('Dokter / Psikolog Pemeriksa');
       setRecipientTitle('Poli Layanan / Fasilitas Kesehatan Terkait');
       setRecipientAddress('di Tempat');
       setEnclosure('1 (Satu) Berkas Rekam Medis / Asesmen');
+      setSignatureMode('dual');
+      setSignatureAuthorLabel('Petugas Pengantar / Wali Asuh,');
       setBodyMain(`Bersama ini kami kirimkan peserta didik asrama Sekolah Rakyat 31 Palembang untuk mendapatkan pemeriksaan, evaluasi, serta penanganan medis / psikologis lebih lanjut dari tenaga profesional.`);
     } else {
       setLetterNumber(`SR31/SURAT/${month}/${year}/${randomCode}`);
+      setCustomDocumentTitle('');
+      setCustomDocumentSubtitle('');
       setSubject('Surat Administrasi Resmi Keasramaan');
       setEnclosure('-');
+      setSignatureMode('single');
     }
   };
 
@@ -588,13 +652,21 @@ export const LetterGeneratorTab: React.FC<LetterGeneratorTabProps> = ({
       bodyIntro,
       bodyMain,
       bodyClosing,
+      signatureMode,
       signatureAuthorLabel,
+      acknowledgementLabel,
       acknowledgementName,
       acknowledgementNip,
       acknowledgementTitle,
+      approvalLabel,
       approvalName,
       approvalNip,
       approvalTitle,
+      customKopKiri,
+      customKopKanan,
+      customDocumentTitle,
+      customDocumentSubtitle,
+      customFooterNote,
       createdAt: new Date().toISOString()
     };
   }, [
@@ -658,13 +730,21 @@ export const LetterGeneratorTab: React.FC<LetterGeneratorTabProps> = ({
     bodyIntro,
     bodyMain,
     bodyClosing,
+    signatureMode,
     signatureAuthorLabel,
+    acknowledgementLabel,
     acknowledgementName,
     acknowledgementNip,
     acknowledgementTitle,
+    approvalLabel,
     approvalName,
     approvalNip,
-    approvalTitle
+    approvalTitle,
+    customKopKiri,
+    customKopKanan,
+    customDocumentTitle,
+    customDocumentSubtitle,
+    customFooterNote
   ]);
 
   // Save to History Archive
@@ -712,9 +792,8 @@ export const LetterGeneratorTab: React.FC<LetterGeneratorTabProps> = ({
 
   // Copy text to clipboard
   const handleCopyText = () => {
-    const plainText = `KEMENTERIAN SOSIAL REPUBLIK INDONESIA
-SEKOLAH RAKYAT 31 PALEMBANG
-Asrama Mandiri Terpadu
+    const plainText = `${customKopKiri || 'KEMENTERIAN SOSIAL REPUBLIK INDONESIA\nSEKOLAH RAKYAT 31 PALEMBANG'}
+${customKopKanan || 'Asrama Mandiri Terpadu'}
 
 Nomor   : ${letterNumber}
 Lampiran: ${enclosure}
@@ -727,7 +806,7 @@ ${recipientTitle ? recipientTitle + '\n' : ''}${recipientOffice ? recipientOffic
 
 ${bodyIntro}
 
-${letterType === 'kronologi_kasus_psikologi' ? `I. DATA SISWA:
+${letterType === 'kronologi_kasus_psikologi' ? `${bodyMain}\n\nI. DATA SISWA:
 Nama: ${studentName || '-'} | NISN: ${studentNisn || '-'} | Kelas: ${studentClass || '-'} | Asrama: ${studentDorm || '-'}
 
 II. KRONOLOGI KEJADIAN & PERMASALAHAN:
@@ -832,12 +911,21 @@ Pemohon/Wali Asuh: ${authorName}`;
     setBodyIntro(item.bodyIntro || 'Dengan hormat,');
     setBodyMain(item.bodyMain || '');
     setBodyClosing(item.bodyClosing || '');
+    if (item.signatureMode) setSignatureMode(item.signatureMode);
+    if (item.signatureAuthorLabel !== undefined) setSignatureAuthorLabel(item.signatureAuthorLabel);
+    if (item.acknowledgementLabel !== undefined) setAcknowledgementLabel(item.acknowledgementLabel);
     setAcknowledgementName(item.acknowledgementName || config.waliAsrama || 'HISNUL HASHIN, SE');
     setAcknowledgementNip(item.acknowledgementNip || config.waliAsramaNip || '');
     setAcknowledgementTitle(item.acknowledgementTitle || 'Wali Asrama Mandiri');
+    if (item.approvalLabel !== undefined) setApprovalLabel(item.approvalLabel);
     setApprovalName(item.approvalName || config.kepalaSekolah || 'YUNI ARSI, S.Pd');
     setApprovalNip(item.approvalNip || config.kepalaSekolahNip || '');
     setApprovalTitle(item.approvalTitle || 'Kepala Sekolah Rakyat 31');
+    if (item.customKopKiri) setCustomKopKiri(item.customKopKiri);
+    if (item.customKopKanan) setCustomKopKanan(item.customKopKanan);
+    if (item.customDocumentTitle !== undefined) setCustomDocumentTitle(item.customDocumentTitle);
+    if (item.customDocumentSubtitle !== undefined) setCustomDocumentSubtitle(item.customDocumentSubtitle);
+    if (item.customFooterNote !== undefined) setCustomFooterNote(item.customFooterNote);
 
     setActiveSubTab('create');
     onShowToast('Surat Dimuat', `Dokumen "${item.subject}" siap diedit kembali.`, 'success');
@@ -1062,7 +1150,7 @@ Pemohon/Wali Asuh: ${authorName}`;
                 Nomor Surat, Perihal, & Pihak Terkait
               </h3>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 mb-1 flex justify-between items-center">
                     <span>Nomor Surat</span>
@@ -1081,6 +1169,16 @@ Pemohon/Wali Asuh: ${authorName}`;
                     onChange={(e) => setLetterNumber(e.target.value)}
                     className="w-full px-3 py-2 text-xs font-mono font-bold rounded-lg border border-slate-300 focus:ring-2 focus:ring-red-500"
                     placeholder="SR31/WA/09/2026/001"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Kota Tempat Terbit</label>
+                  <input
+                    type="text"
+                    value={letterCity}
+                    onChange={(e) => setLetterCity(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-bold rounded-lg border border-slate-300 focus:ring-2 focus:ring-red-500"
+                    placeholder="Palembang"
                   />
                 </div>
                 <div>
@@ -1132,6 +1230,13 @@ Pemohon/Wali Asuh: ${authorName}`;
                     onChange={(e) => setRecipientTitle(e.target.value)}
                     className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-300 bg-white"
                     placeholder="Jabatan (e.g. Wali Asrama Mandiri)"
+                  />
+                  <input
+                    type="text"
+                    value={recipientOffice}
+                    onChange={(e) => setRecipientOffice(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-300 bg-white"
+                    placeholder="Instansi / Unit (e.g. Sekolah Rakyat 31 Palembang)"
                   />
                   <input
                     type="text"
@@ -2144,46 +2249,344 @@ Pemohon/Wali Asuh: ${authorName}`;
               </div>
             )}
 
-            {/* 9. NARASI UMUM SURAT */}
-            {letterType !== 'kronologi_kasus_psikologi' && (
-              <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-3">
+            {/* 9. NARASI UMUM SURAT (BERLAKU UNTUK SELURUH JENIS SURAT) */}
+            <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-3">
+              <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-2">
                   <FileText className="w-4 h-4 text-slate-600" />
-                  Isi Batang Tubuh Surat
+                  Isi Batang Tubuh & Narasi Surat
                 </h3>
+                <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                  Dapat Diubah Bebas
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Salam / Kalimat Pembuka</label>
+                <input
+                  type="text"
+                  value={bodyIntro}
+                  onChange={(e) => setBodyIntro(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Paragraf Pengantar / Isi Utama Surat</label>
+                <textarea
+                  rows={4}
+                  value={bodyMain}
+                  onChange={(e) => setBodyMain(e.target.value)}
+                  className="w-full p-3 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-red-500 leading-relaxed"
+                  placeholder="Isi rincian permohonan atau narasi surat dinas..."
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Kalimat Penutup</label>
+                <textarea
+                  rows={2}
+                  value={bodyClosing}
+                  onChange={(e) => setBodyClosing(e.target.value)}
+                  className="w-full p-3 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-red-500 leading-relaxed"
+                />
+              </div>
+            </div>
+
+            {/* 10. OPSI KUSTOMISASI PENANDATANGAN, KOP SURAT & JUDUL CETAK */}
+            <div className="bg-gradient-to-br from-slate-50 to-amber-50/40 rounded-2xl p-5 border-2 border-amber-300/80 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-amber-600 text-white shadow-xs">
+                    <Edit3 className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-slate-900">
+                      Opsi Kustom Penandatangan, Kop Surat & Judul Dokumen Cetak
+                    </h3>
+                    <p className="text-[11px] text-slate-600">
+                      Ubah jumlah & pejabat penandatangan, kop instansi, serta judul dokumen untuk seluruh 13 jenis surat
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomKopKiri(config.kopKiri || 'KEMENTERIAN SOSIAL REPUBLIK INDONESIA\nBADAN PENDIDIKAN PENELITIAN DAN PENYULUHAN SOSIAL\nSEKOLAH RAKYAT 31 PALEMBANG');
+                    setCustomKopKanan(config.kopKanan || 'Kompleks Balai Budi Perkasa, Jl. Sosial Km. 5, Palembang, Sumatera Selatan\nPos-el: sekolahrakyat31@kemensos.go.id | Asrama Mandiri Terpadu');
+                    setAcknowledgementName(config.waliAsrama || 'HISNUL HASHIN, SE');
+                    setAcknowledgementNip(config.waliAsramaNip || 'NIP. 197406262025211027');
+                    setAcknowledgementTitle(config.waliAsramaTitle || 'Wali Asrama Mandiri');
+                    setApprovalName(config.kepalaSekolah || 'YUNI ARSI, S.Pd');
+                    setApprovalNip(config.kepalaSekolahNip || 'NIP. 197206051999032002');
+                    setApprovalTitle(config.kepalaSekolahTitle || 'Kepala Sekolah Rakyat 31 (Kemensos RI)');
+                    onShowToast('Reset Default', 'Kop surat dan pejabat penandatangan dikembalikan ke pengaturan utama.', 'info');
+                  }}
+                  className="px-2.5 py-1.5 text-[11px] font-bold bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg flex items-center gap-1 transition"
+                >
+                  <RefreshCw className="w-3 h-3" /> Reset ke Default
+                </button>
+              </div>
+
+              {/* Pilihan Mode Penandatangan */}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1.5">
+                  Format / Jumlah Pejabat Penandatangan Cetak PDF
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {[
+                    { id: 'single', label: '1 Penandatangan (Kanan Saja)', desc: 'Pembuat Surat / Wali Asuh / Pemohon' },
+                    { id: 'dual', label: '2 Penandatangan (Kiri & Kanan)', desc: 'Kiri: Mengetahui | Kanan: Pembuat' },
+                    { id: 'triple', label: '3 Penandatangan (+ Mengesahkan)', desc: 'Kiri, Kanan & Tengah Bawah (Kepsek)' }
+                  ].map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setSignatureMode(mode.id as 'single' | 'dual' | 'triple')}
+                      className={`p-2.5 rounded-xl border text-left transition ${
+                        signatureMode === mode.id
+                          ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                          : 'bg-white hover:bg-amber-50 text-slate-800 border-slate-200'
+                      }`}
+                    >
+                      <div className="text-xs font-extrabold">{mode.label}</div>
+                      <div className={`text-[10px] ${signatureMode === mode.id ? 'text-amber-100' : 'text-slate-500'}`}>
+                        {mode.desc}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Detail Pejabat Penandatangan */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Penandatangan Kanan (Selalu Aktif) */}
+                <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                    <span className="text-xs font-black text-slate-800">Penandatangan Kanan (Utama/Pembuat)</span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      Aktif
+                    </span>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Label Pengantar Atas TTD</label>
+                    <input
+                      type="text"
+                      value={signatureAuthorLabel}
+                      onChange={(e) => setSignatureAuthorLabel(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-300"
+                      placeholder="Hormat Kami, / Pembuat Laporan,"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Jabatan Penandatangan Kanan</label>
+                    <input
+                      type="text"
+                      value={authorRole}
+                      onChange={(e) => setAuthorRole(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-300"
+                      placeholder="Wali Asuh Asrama / Pemohon"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Nama Lengkap & Gelar</label>
+                    <input
+                      type="text"
+                      value={authorName}
+                      onChange={(e) => setAuthorName(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs font-bold rounded border border-slate-300"
+                      placeholder="Nama Penandatangan Kanan"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">NIP / NPT / ID Pegawai</label>
+                    <input
+                      type="text"
+                      value={authorNipOrId}
+                      onChange={(e) => setAuthorNipOrId(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-slate-300"
+                      placeholder="NIP. ... (Kosongkan jika tidak ada)"
+                    />
+                  </div>
+                </div>
+
+                {/* Penandatangan Kiri (Mengetahui) */}
+                <div className={`bg-white p-3.5 rounded-xl border space-y-2 transition ${signatureMode === 'single' ? 'border-slate-200 opacity-60' : 'border-amber-300'}`}>
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                    <span className="text-xs font-black text-slate-800">Penandatangan Kiri (Mengetahui)</span>
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${signatureMode === 'single' ? 'bg-slate-100 text-slate-500' : 'bg-amber-100 text-amber-800'}`}>
+                      {signatureMode === 'single' ? 'Nonaktif (Mode 1 TTD)' : 'Aktif'}
+                    </span>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Label Atas (e.g. Mengetahui,)</label>
+                    <input
+                      type="text"
+                      value={acknowledgementLabel}
+                      onChange={(e) => setAcknowledgementLabel(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-300"
+                      placeholder="Mengetahui,"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Jabatan Penandatangan Kiri</label>
+                    <input
+                      type="text"
+                      value={acknowledgementTitle}
+                      onChange={(e) => setAcknowledgementTitle(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-300"
+                      placeholder="Wali Asrama Mandiri"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Nama Pejabat Kiri</label>
+                    <input
+                      type="text"
+                      value={acknowledgementName}
+                      onChange={(e) => setAcknowledgementName(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs font-bold rounded border border-slate-300"
+                      placeholder="HISNUL HASHIN, SE"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">NIP Pejabat Kiri</label>
+                    <input
+                      type="text"
+                      value={acknowledgementNip}
+                      onChange={(e) => setAcknowledgementNip(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-slate-300"
+                      placeholder="NIP. 197406262025211027"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Penandatangan ke-3 (Bawah Tengah - Mengesahkan) */}
+              {signatureMode === 'triple' && (
+                <div className="bg-white p-3.5 rounded-xl border border-amber-300 space-y-2">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                    <span className="text-xs font-black text-slate-800">
+                      Penandatangan Tengah Bawah (Menyetujui / Mengesahkan / Kepala Sekolah)
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                      Aktif (Mode 3 TTD)
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Label Atas (e.g. Menyetujui / Mengesahkan,)</label>
+                      <input
+                        type="text"
+                        value={approvalLabel}
+                        onChange={(e) => setApprovalLabel(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-300"
+                        placeholder="Menyetujui / Mengesahkan,"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Jabatan Pejabat Pengesah</label>
+                      <input
+                        type="text"
+                        value={approvalTitle}
+                        onChange={(e) => setApprovalTitle(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-300"
+                        placeholder="Kepala Sekolah Rakyat 31 (Kemensos RI)"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Nama Lengkap Pejabat Pengesah</label>
+                      <input
+                        type="text"
+                        value={approvalName}
+                        onChange={(e) => setApprovalName(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs font-bold rounded border border-slate-300"
+                        placeholder="YUNI ARSI, S.Pd"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">NIP Pejabat Pengesah</label>
+                      <input
+                        type="text"
+                        value={approvalNip}
+                        onChange={(e) => setApprovalNip(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-slate-300"
+                        placeholder="NIP. 197206051999032002"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Kustomisasi Judul Tengah Dokumen & Kop Surat */}
+              <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-3">
+                <span className="text-xs font-black text-slate-800 block border-b border-slate-100 pb-1.5">
+                  Kustomisasi Kop Surat Instansi & Judul Tengah Dokumen
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                      Judul Dokumen Tengah (Opsional / Berita Acara / Laporan)
+                    </label>
+                    <input
+                      type="text"
+                      value={customDocumentTitle}
+                      onChange={(e) => setCustomDocumentTitle(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs font-bold rounded border border-slate-300"
+                      placeholder="Kosongkan jika format surat biasa, atau isi judul tengah..."
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                      Subjudul Dokumen Tengah (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      value={customDocumentSubtitle}
+                      onChange={(e) => setCustomDocumentSubtitle(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-300"
+                      placeholder="Subjudul di bawah judul dokumen..."
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                      Teks Kop Surat Utama (Nama Kementerian / Instansi / Sekolah)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={customKopKiri}
+                      onChange={(e) => setCustomKopKiri(e.target.value)}
+                      className="w-full p-2 text-xs rounded border border-slate-300 font-bold leading-snug"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                      Teks Alamat & Kontak Kop Surat
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={customKopKanan}
+                      onChange={(e) => setCustomKopKanan(e.target.value)}
+                      className="w-full p-2 text-xs rounded border border-slate-300 leading-snug"
+                    />
+                  </div>
+                </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Kalimat Pembuka</label>
+                  <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                    Catatan Kaki / Verifikasi QR Code di Bawah Halaman
+                  </label>
                   <input
                     type="text"
-                    value={bodyIntro}
-                    onChange={(e) => setBodyIntro(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Isi Utama Surat</label>
-                  <textarea
-                    rows={4}
-                    value={bodyMain}
-                    onChange={(e) => setBodyMain(e.target.value)}
-                    className="w-full p-3 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-red-500 leading-relaxed"
-                    placeholder="Isi rincian permohonan atau narasi surat dinas..."
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Kalimat Penutup</label>
-                  <textarea
-                    rows={2}
-                    value={bodyClosing}
-                    onChange={(e) => setBodyClosing(e.target.value)}
-                    className="w-full p-3 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-red-500 leading-relaxed"
+                    value={customFooterNote}
+                    onChange={(e) => setCustomFooterNote(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-300"
                   />
                 </div>
               </div>
-            )}
+            </div>
 
           </div>
           <div className="xl:col-span-5 space-y-4 sticky top-20">
@@ -2236,13 +2639,20 @@ Pemohon/Wali Asuh: ${authorName}`;
               {/* Institutional Kop Header */}
               <div className="text-center pb-3 border-b-[3px] border-slate-900 mb-1 relative">
                 <div className="border-b-[1px] border-slate-900 absolute bottom-[-4px] left-0 right-0 w-full" />
-                {(config.kopKiri || 'KEMENTERIAN SOSIAL REPUBLIK INDONESIA').split('\n').map((line, i) => (
-                  <p key={`kiri-${i}`} className="font-bold text-[11px] uppercase tracking-wider text-slate-900">
+                {(customKopKiri || config.kopKiri || 'KEMENTERIAN SOSIAL REPUBLIK INDONESIA').split('\n').map((line, i, arr) => (
+                  <p
+                    key={`kiri-${i}`}
+                    className={
+                      i === arr.length - 1
+                        ? 'font-black text-sm uppercase text-red-700 tracking-tight pt-0.5'
+                        : 'font-bold text-[11px] uppercase tracking-wider text-slate-900'
+                    }
+                  >
                     {line}
                   </p>
                 ))}
-                {(config.kopKanan || 'SEKOLAH RAKYAT TERPADU 31 PALEMBANG').split('\n').map((line, i) => (
-                  <p key={`kanan-${i}`} className={i === 0 ? "font-black text-sm uppercase text-red-700 tracking-tight pt-0.5" : "font-sans text-[9px] text-slate-600 font-normal"}>
+                {(customKopKanan || config.kopKanan || 'SEKOLAH RAKYAT TERPADU 31 PALEMBANG').split('\n').map((line, i) => (
+                  <p key={`kanan-${i}`} className="font-sans text-[9px] text-slate-600 font-normal">
                     {line}
                   </p>
                 ))}
@@ -2273,6 +2683,20 @@ Pemohon/Wali Asuh: ${authorName}`;
                 <p className="text-slate-600">{recipientAddress}</p>
               </div>
 
+              {/* Optional Custom Centered Title */}
+              {customDocumentTitle &&
+                letterType !== 'laporan_kemensos_periodik' &&
+                letterType !== 'berita_acara_insiden_kemensos' && (
+                  <div className="text-center border-b border-slate-200 pb-2 my-2">
+                    <h3 className="font-bold text-xs uppercase text-slate-900 tracking-wide">
+                      {customDocumentTitle}
+                    </h3>
+                    {customDocumentSubtitle && (
+                      <p className="text-[10px] text-slate-600 font-sans">{customDocumentSubtitle}</p>
+                    )}
+                  </div>
+                )}
+
               {/* Greeting */}
               <p className="my-2">{bodyIntro}</p>
 
@@ -2281,10 +2705,10 @@ Pemohon/Wali Asuh: ${authorName}`;
                 <div className="space-y-3 font-serif">
                   <div className="text-center border-b border-slate-300 pb-2">
                     <h3 className="font-bold text-xs uppercase text-slate-900 tracking-wide">
-                      LAPORAN PERIODIK KEASRAMAAN & PEMBINAAN PESERTA DIDIK
+                      {customDocumentTitle || 'LAPORAN PERIODIK KEASRAMAAN & PEMBINAAN PESERTA DIDIK'}
                     </h3>
                     <p className="text-[10px] text-slate-600 font-sans">
-                      Standar Pelaporan Resmi Kementerian Sosial RI - Sekolah Rakyat 31 Palembang
+                      {customDocumentSubtitle || 'Standar Pelaporan Resmi Kementerian Sosial RI - Sekolah Rakyat 31 Palembang'}
                     </p>
                     <p className="text-[9px] text-slate-500 font-mono italic">
                       Periode: {kemensosReportPeriod} | No. Register: {letterNumber}
@@ -2371,10 +2795,10 @@ Pemohon/Wali Asuh: ${authorName}`;
                 <div className="space-y-3 font-serif">
                   <div className="text-center border-b border-slate-300 pb-2">
                     <h3 className="font-bold text-xs uppercase text-slate-900 tracking-wide">
-                      BERITA ACARA PENANGANAN INSIDEN / KASUS KHUSUS KEASRAMAAN
+                      {customDocumentTitle || 'BERITA ACARA PENANGANAN INSIDEN / KASUS KHUSUS KEASRAMAAN'}
                     </h3>
                     <p className="text-[10px] text-slate-600 font-sans">
-                      Standar Operasional Penanganan Kasus Kementerian Sosial RI & Sekolah Rakyat
+                      {customDocumentSubtitle || 'Standar Operasional Penanganan Kasus Kementerian Sosial RI & Sekolah Rakyat'}
                     </p>
                     <p className="text-[9px] text-slate-500 font-mono italic">
                       Nomor: {letterNumber}
@@ -2382,7 +2806,7 @@ Pemohon/Wali Asuh: ${authorName}`;
                   </div>
 
                   <p className="text-justify indent-4 text-[9.5px]">
-                    {bodyIntro}
+                    {bodyMain}
                   </p>
 
                   <div className="bg-slate-50 p-2 rounded border border-slate-200 font-sans text-[10px] space-y-1">
@@ -2633,7 +3057,7 @@ Pemohon/Wali Asuh: ${authorName}`;
               ) : letterType === 'kronologi_kasus_psikologi' ? (
                 <div className="space-y-3 font-serif">
                   <p className="text-justify indent-4">
-                    Sehubungan dengan pendampingan dan pembinaan keasramaan di Sekolah Rakyat 31 Palembang, bersama ini kami sampaikan laporan kronologi kejadian serta analisis psikologis perkembangan peserta didik:
+                    {bodyMain || 'Sehubungan dengan pendampingan dan pembinaan keasramaan di Sekolah Rakyat 31 Palembang, bersama ini kami sampaikan laporan kronologi kejadian serta analisis psikologis perkembangan peserta didik:'}
                   </p>
 
                   <div className="bg-slate-50 p-2.5 rounded border border-slate-200 font-sans text-[10px] space-y-1">
@@ -2735,7 +3159,7 @@ Pemohon/Wali Asuh: ${authorName}`;
                 </div>
               ) : letterType === 'izin_kerja_staf' ? (
                 <div className="space-y-3 font-serif">
-                  <p>Saya yang bertanda tangan di bawah ini:</p>
+                  <p>{bodyMain || 'Saya yang bertanda tangan di bawah ini:'}</p>
                   <div className="bg-slate-50 p-2.5 rounded border border-slate-200 font-sans text-[10px] space-y-1">
                     <div className="grid grid-cols-3">
                       <span className="text-slate-500 font-bold">Nama Staf / Wali Asuh</span>
@@ -2772,12 +3196,12 @@ Pemohon/Wali Asuh: ${authorName}`;
               {/* Closing */}
               <p className="my-3 text-justify indent-4">{bodyClosing}</p>
 
-              {/* Signatures */}
-              {letterType === 'laporan_kemensos_periodik' ? (
+              {/* Dynamic Signatures based on signatureMode */}
+              {signatureMode === 'triple' ? (
                 <div className="pt-6 font-sans text-[9.5px] text-center space-y-5">
                   <div className="grid grid-cols-2">
                     <div>
-                      <p className="text-slate-600">Mengetahui,</p>
+                      <p className="text-slate-600">{acknowledgementLabel}</p>
                       <p className="text-slate-600 font-medium">{acknowledgementTitle || 'Wali Asrama Mandiri,'}</p>
                       <div className="h-10 flex items-center justify-center">
                         <span className="text-[8px] text-slate-300 italic font-mono">[Tanda Tangan]</span>
@@ -2786,18 +3210,18 @@ Pemohon/Wali Asuh: ${authorName}`;
                       <p className="text-[8px] text-slate-500 font-mono">{acknowledgementNip || config.waliAsramaNip || '-'}</p>
                     </div>
                     <div>
-                      <p className="text-slate-600">Palembang, {formatDateIndonesian(letterDate)}</p>
-                      <p className="text-slate-600 font-medium">{signatureAuthorLabel || 'Pembuat Laporan / Wali Asuh,'}</p>
+                      <p className="text-slate-600">{signatureAuthorLabel}</p>
+                      <p className="text-slate-600 font-medium">{authorRole}</p>
                       <div className="h-10 flex items-center justify-center">
                         <span className="text-[8px] text-slate-300 italic font-mono">[Tanda Tangan]</span>
                       </div>
                       <p className="font-bold underline text-slate-900">{authorName}</p>
-                      <p className="text-[8px] text-slate-500 font-mono">{authorRole}</p>
+                      <p className="text-[8px] text-slate-500 font-mono">{authorNipOrId || '-'}</p>
                     </div>
                   </div>
 
                   <div className="border-t border-slate-100 pt-3">
-                    <p className="text-slate-600">Menyetujui / Mengesahkan,</p>
+                    <p className="text-slate-600">{approvalLabel}</p>
                     <p className="text-slate-600 font-medium">{approvalTitle || 'Kepala Sekolah Rakyat 31 (Kemensos RI),'}</p>
                     <div className="h-10 flex items-center justify-center">
                       <span className="text-[8px] text-slate-300 italic font-mono">[Tanda Tangan & Cap Dinas]</span>
@@ -2806,11 +3230,11 @@ Pemohon/Wali Asuh: ${authorName}`;
                     <p className="text-[8px] text-slate-500 font-mono">{approvalNip || config.kepalaSekolahNip || '-'}</p>
                   </div>
                 </div>
-              ) : (letterType === 'berita_acara_presensi' || letterType === 'berita_acara_insiden_kemensos') ? (
+              ) : signatureMode === 'dual' ? (
                 <div className="grid grid-cols-2 pt-6 font-sans text-[9.5px] text-center">
                   <div>
-                    <p className="text-slate-600">Mengetahui,</p>
-                    <p className="text-slate-600 font-medium">Wali Asrama Mandiri,</p>
+                    <p className="text-slate-600">{acknowledgementLabel}</p>
+                    <p className="text-slate-600 font-medium">{acknowledgementTitle || 'Wali Asrama Mandiri,'}</p>
                     <div className="h-12 flex items-center justify-center">
                       <span className="text-[8px] text-slate-300 italic font-mono">[Tanda Tangan]</span>
                     </div>
@@ -2818,24 +3242,25 @@ Pemohon/Wali Asuh: ${authorName}`;
                     <p className="text-[8px] text-slate-500 font-mono">{acknowledgementNip || config.waliAsramaNip || '-'}</p>
                   </div>
                   <div>
-                    <p className="text-slate-600">Palembang, {formatDateIndonesian(letterDate)}</p>
-                    <p className="text-slate-600 font-medium">{signatureAuthorLabel || 'Pembuat Berita Acara / Pembina,'}</p>
+                    <p className="text-slate-600">{signatureAuthorLabel}</p>
+                    <p className="text-slate-600 font-medium">{authorRole}</p>
                     <div className="h-12 flex items-center justify-center">
                       <span className="text-[8px] text-slate-300 italic font-mono">[Tanda Tangan]</span>
                     </div>
                     <p className="font-bold underline text-slate-900">{authorName}</p>
-                    <p className="text-[8px] text-slate-500 font-mono">{authorRole}</p>
+                    <p className="text-[8px] text-slate-500 font-mono">{authorNipOrId || '-'}</p>
                   </div>
                 </div>
               ) : (
                 <div className="flex justify-end text-center pt-6 font-sans text-[9.5px]">
                   <div>
-                    <p className="text-slate-600">Wali Asuh / Pemohon,</p>
+                    <p className="text-slate-600">{signatureAuthorLabel}</p>
+                    <p className="text-slate-600 font-medium">{authorRole}</p>
                     <div className="h-12 flex items-center justify-center">
                       <span className="text-[8px] text-slate-300 italic font-mono">[Tanda Tangan]</span>
                     </div>
                     <p className="font-bold underline text-slate-900">{authorName}</p>
-                    <p className="text-[8px] text-slate-500">{authorRole}</p>
+                    <p className="text-[8px] text-slate-500 font-mono">{authorNipOrId || '-'}</p>
                   </div>
                 </div>
               )}

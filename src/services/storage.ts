@@ -1,6 +1,8 @@
-import { Student, Violation, Counseling, Leave, DailyJournal, ReportCardData, AppConfig, TaskItem, MedicalRecord, DisciplineLevelConfig, DisciplineStatusThreshold, ViolationTemplateItem, PrayerAttendance, ConnectingJournal, MenstruationRecord, MeetingMinute, SpecialChronologyCase, SpecialShiftLog, DormInspection, DormInspectionCriterion, DormInspectionItemScore, DormGrade, DormActionRequired, DormAsset, PsychologicalAssessment, OfficialLetter, AssessmentResult } from '../types';
+import { Student, Violation, Counseling, Leave, DailyJournal, ReportCardData, AppConfig, TaskItem, MedicalRecord, DisciplineLevelConfig, DisciplineStatusThreshold, ViolationTemplateItem, PrayerAttendance, ConnectingJournal, MenstruationRecord, MeetingMinute, SpecialChronologyCase, SpecialShiftLog, DormInspection, DormInspectionCriterion, DormInspectionItemScore, DormGrade, DormActionRequired, DormAsset, PsychologicalAssessment, OfficialLetter, AssessmentResult, StudentProfileHistoryNote, StudentProfileJSONArchive, KemensosLogRecord, KemensosJSONArchive, DailyActivityEvent, StudentDatabaseLog, UserAccount, ShiftHandoverReport } from '../types';
 import { consolidateDormList } from '../utils/dormHelper';
 import { DataIntegrityReport } from '../utils/integrityVerifier';
+import { loadUserAccountsSync, saveUserAccountsJSONDatabase } from './userAccounts';
+import { loadShiftHandoverReports, saveShiftHandoverReports } from './shiftHandoverStorage';
 
 export const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxc2PxqAPXTtuwOH_VLv5wHZ_i2jtLdBTlm6Y58ZYrLUJ5aLaA1OC1JjlAYzqraPtQpIg/exec";
 
@@ -980,6 +982,12 @@ export interface FullDatabaseBackup {
   meetingMinutes: MeetingMinute[];
   connectingJournals: ConnectingJournal[];
   officialLetters?: OfficialLetter[];
+  studentProfileNotes?: StudentProfileHistoryNote[];
+  kemensosLogRecords?: KemensosLogRecord[];
+  dailyActivities?: DailyActivityEvent[];
+  studentDatabaseLogs?: StudentDatabaseLog[];
+  userAccounts?: UserAccount[];
+  shiftHandoverReports?: ShiftHandoverReport[];
 }
 
 export function exportFullDatabaseJSON(): FullDatabaseBackup {
@@ -1001,7 +1009,13 @@ export function exportFullDatabaseJSON(): FullDatabaseBackup {
     specialChronologies: loadSpecialChronologyCases(),
     meetingMinutes: loadMeetingMinutes(),
     connectingJournals: loadConnectingJournals(),
-    officialLetters: loadOfficialLetters()
+    officialLetters: loadOfficialLetters(),
+    studentProfileNotes: loadStudentProfileNotes(),
+    kemensosLogRecords: loadKemensosLogRecords(),
+    dailyActivities: loadDailyActivities(),
+    studentDatabaseLogs: loadStudentDatabaseLogs(),
+    userAccounts: loadUserAccountsSync(),
+    shiftHandoverReports: loadShiftHandoverReports()
   };
 }
 
@@ -1058,6 +1072,16 @@ export function importFullDatabaseJSON(jsonString: string): { success: boolean; 
     if (Array.isArray(parsed.meetingMinutes)) saveMeetingMinutes(parsed.meetingMinutes);
     if (Array.isArray(parsed.connectingJournals)) saveConnectingJournals(parsed.connectingJournals);
     if (Array.isArray(parsed.officialLetters)) saveOfficialLetters(parsed.officialLetters);
+    if (Array.isArray(parsed.studentProfileNotes)) saveStudentProfileNotes(parsed.studentProfileNotes);
+    if (Array.isArray(parsed.kemensosLogRecords)) saveKemensosLogRecords(parsed.kemensosLogRecords);
+    if (Array.isArray(parsed.dailyActivities)) saveDailyActivities(parsed.dailyActivities);
+    if (Array.isArray(parsed.studentDatabaseLogs)) saveStudentDatabaseLogs(parsed.studentDatabaseLogs);
+    if (Array.isArray(parsed.userAccounts) && parsed.userAccounts.length > 0) {
+      saveUserAccountsJSONDatabase(parsed.userAccounts);
+    }
+    if (Array.isArray(parsed.shiftHandoverReports)) {
+      saveShiftHandoverReports(parsed.shiftHandoverReports);
+    }
     if (parsed.config && typeof parsed.config === 'object') saveAppConfig(parsed.config);
 
     autoSaveJSONSnapshot();
@@ -1102,9 +1126,16 @@ export function clearPendingSyncQueue(): void {
   localStorage.removeItem('sr_pending_sync_queue');
 }
 
-// --- KEMENSOS MODUL 7 LOG RECORDS ---
-export function loadKemensosLogRecords(): any[] {
+// --- KEMENSOS MODUL 7 LOG RECORDS (JSON PERSISTENCE & ARCHIVE) ---
+export function loadKemensosLogRecords(): KemensosLogRecord[] {
   try {
+    const rawArchive = localStorage.getItem('sr_kemensos_records_json');
+    if (rawArchive) {
+      const parsedArchive = JSON.parse(rawArchive);
+      if (parsedArchive && Array.isArray(parsedArchive.records)) {
+        return parsedArchive.records;
+      }
+    }
     const raw = localStorage.getItem('sr_kemensos_log_records');
     if (raw) {
       const parsed = JSON.parse(raw);
@@ -1116,13 +1147,404 @@ export function loadKemensosLogRecords(): any[] {
   return [];
 }
 
-export function saveKemensosLogRecords(records: any[]): void {
+export function buildKemensosJSONArchive(
+  records: KemensosLogRecord[],
+  config?: AppConfig,
+  activeFormDraft?: Record<string, any>
+): KemensosJSONArchive {
+  const cfg = config || loadAppConfig();
+  return {
+    schemaVersion: '1.0.0',
+    exportedAt: new Date().toISOString(),
+    institutionName: cfg.kopKanan ? cfg.kopKanan.split('\n')[0] : 'Sekolah Rakyat Terintegrasi 31 Palembang (Kemensos RI)',
+    academicYear: cfg.academicYear || '2025/2026',
+    semester: cfg.semester || 'Genap',
+    totalRecords: records.length,
+    countsByType: {
+      temuan_peserta_didik: records.filter((r) => r.type === 'temuan_peserta_didik').length,
+      penanganan_kasus: records.filter((r) => r.type === 'penanganan_kasus').length,
+      monitoring_perkembangan: records.filter((r) => r.type === 'monitoring_perkembangan').length,
+      rapid_assessment: records.filter((r) => r.type === 'rapid_assessment').length,
+    },
+    records,
+    ...(activeFormDraft ? { activeFormDraft } : {}),
+  };
+}
+
+export function saveKemensosLogRecords(records: KemensosLogRecord[]): void {
   try {
     localStorage.setItem('sr_kemensos_log_records', JSON.stringify(records));
+    const archive = buildKemensosJSONArchive(records);
+    localStorage.setItem('sr_kemensos_records_json', JSON.stringify(archive));
+    localStorage.setItem('sr_last_kemensos_json_saved_at', archive.exportedAt);
   } catch (e) {
-    console.error('Failed to save Kemensos log records:', e);
+    console.error('Failed to save Kemensos log records JSON:', e);
   }
 }
+
+export function loadKemensosDraftJSON(): Record<string, any> | null {
+  try {
+    const raw = localStorage.getItem('sr_kemensos_form_draft_json');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch (e) {
+    console.error('Failed to load Kemensos form draft JSON:', e);
+  }
+  return null;
+}
+
+export function saveKemensosDraftJSON(draft: Record<string, any>): void {
+  try {
+    const payload = {
+      ...draft,
+      savedAt: new Date().toISOString(),
+    };
+    localStorage.setItem('sr_kemensos_form_draft_json', JSON.stringify(payload));
+    localStorage.setItem('sr_last_kemensos_json_saved_at', payload.savedAt);
+  } catch (e) {
+    console.error('Failed to save Kemensos form draft JSON:', e);
+  }
+}
+
+export function downloadKemensosRecordsJSON(
+  records: KemensosLogRecord[],
+  config?: AppConfig,
+  options?: { categoryLabel?: string; activeFormDraft?: Record<string, any> }
+): void {
+  const archive = buildKemensosJSONArchive(records, config, options?.activeFormDraft);
+  const dateStr = new Date().toISOString().split('T')[0];
+  const suffix = options?.categoryLabel ? `_${options.categoryLabel.replace(/[^a-zA-Z0-9]/g, '_')}` : '';
+  const filename = `Arsip_JSON_Pencatatan_Kemensos${suffix}_${dateStr}.json`;
+
+  const blob = new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function downloadSingleKemensosRecordJSON(record: KemensosLogRecord, config?: AppConfig): void {
+  const stName = ((record as any).studentName || (record as any).clientName || 'Siswa').replace(/[^a-zA-Z0-9]/g, '_');
+  const dateStr = new Date().toISOString().split('T')[0];
+  const payload = {
+    schemaVersion: '1.0.0',
+    exportedAt: new Date().toISOString(),
+    institutionName: config?.kopKanan ? config.kopKanan.split('\n')[0] : 'Sekolah Rakyat Terintegrasi 31 Palembang (Kemensos RI)',
+    recordType: record.type,
+    recordId: record.id,
+    record,
+  };
+  const filename = `Pencatatan_Kemensos_${record.type}_${stName}_${dateStr}.json`;
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function importKemensosRecordsJSON(
+  jsonString: string,
+  existingRecords: KemensosLogRecord[]
+): {
+  success: boolean;
+  message: string;
+  mergedRecords: KemensosLogRecord[];
+  importedCount: number;
+  restoredDraft?: Record<string, any>;
+} {
+  try {
+    const parsed = JSON.parse(jsonString);
+    if (!parsed || typeof parsed !== 'object') {
+      return {
+        success: false,
+        message: 'Format file JSON Pencatatan Kemensos tidak valid.',
+        mergedRecords: existingRecords,
+        importedCount: 0,
+      };
+    }
+
+    let incoming: KemensosLogRecord[] = [];
+    if (Array.isArray(parsed)) {
+      incoming = parsed;
+    } else if (Array.isArray(parsed.records)) {
+      incoming = parsed.records;
+    } else if (Array.isArray(parsed.kemensosLogRecords)) {
+      incoming = parsed.kemensosLogRecords;
+    } else if (parsed.record && typeof parsed.record === 'object' && parsed.record.type) {
+      incoming = [parsed.record as KemensosLogRecord];
+    } else if (parsed.id && parsed.type) {
+      incoming = [parsed as KemensosLogRecord];
+    }
+
+    const validTypes = new Set([
+      'temuan_peserta_didik',
+      'penanganan_kasus',
+      'monitoring_perkembangan',
+      'rapid_assessment',
+    ]);
+    const validIncoming = incoming.filter((r) => r && r.id && validTypes.has(r.type));
+
+    const mapById = new Map<string, KemensosLogRecord>();
+    existingRecords.forEach((r) => mapById.set(r.id, r));
+    validIncoming.forEach((r) => mapById.set(r.id, r));
+
+    const mergedRecords = Array.from(mapById.values()).sort((a, b) =>
+      String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+    );
+
+    saveKemensosLogRecords(mergedRecords);
+    if (parsed.activeFormDraft && typeof parsed.activeFormDraft === 'object') {
+      saveKemensosDraftJSON(parsed.activeFormDraft);
+    }
+
+    return {
+      success: true,
+      message: `Berhasil mengimpor ${validIncoming.length} dokumen Pencatatan Kemensos ke database JSON.`,
+      mergedRecords,
+      importedCount: validIncoming.length,
+      restoredDraft: parsed.activeFormDraft,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: 'Gagal membaca file JSON Kemensos: ' + String(err),
+      mergedRecords: existingRecords,
+      importedCount: 0,
+    };
+  }
+}
+
+// --- RIWAYAT PROFIL BAIK, PELANGGARAN & CATATAN SISWA (JSON PERSISTENCE) ---
+export function loadStudentProfileNotes(): StudentProfileHistoryNote[] {
+  try {
+    const raw = localStorage.getItem('sr_student_profile_notes_json');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {
+    console.error('Failed to load student profile notes JSON:', e);
+  }
+  return [];
+}
+
+export function saveStudentProfileNotes(notes: StudentProfileHistoryNote[]): void {
+  try {
+    localStorage.setItem('sr_student_profile_notes_json', JSON.stringify(notes));
+    localStorage.setItem('sr_last_profile_json_saved_at', new Date().toISOString());
+  } catch (e) {
+    console.error('Failed to save student profile notes JSON:', e);
+  }
+}
+
+export function buildStudentProfileJSONArchive(
+  student: Student,
+  violations: Violation[],
+  profileNotes: StudentProfileHistoryNote[],
+  dailyJournals: DailyJournal[],
+  counseling: Counseling[],
+  medicalRecords: MedicalRecord[],
+  leaves: Leave[],
+  config?: AppConfig
+): StudentProfileJSONArchive {
+  const sid = String(student.id).trim().toLowerCase();
+  const sName = String(student.name || '').trim().toLowerCase();
+  const stViolations = violations.filter((v) => String(v.studentId).trim().toLowerCase() === sid);
+  const stNotes = profileNotes.filter((n) => String(n.studentId).trim().toLowerCase() === sid);
+  const stJournals = dailyJournals.filter((j) => String(j.studentId).trim().toLowerCase() === sid);
+  const stCounseling = counseling.filter((c) => String(c.studentId).trim().toLowerCase() === sid);
+  const stMedical = medicalRecords.filter((m) => String(m.studentId).trim().toLowerCase() === sid);
+  const stLeaves = leaves.filter((l) => String(l.studentId).trim().toLowerCase() === sid);
+  const allKemensos = loadKemensosLogRecords();
+  const stKemensos = allKemensos.filter((k: any) => {
+    const kSid = String(k.studentId || '').trim().toLowerCase();
+    const kName = String(k.studentName || k.clientName || '').trim().toLowerCase();
+    return (kSid && kSid === sid) || (sName && kName === sName);
+  });
+
+  const disc = calculateStudentDisciplineScore(
+    student.id,
+    violations,
+    config,
+    config?.semester || 'Genap',
+    config?.academicYear || '2025/2026',
+    student.name
+  );
+
+  const totalPositiveBonusPoints = stNotes.reduce((acc, item) => acc + (Number(item.pointsBonus) || 0), 0);
+  const netProfileScore = Math.min(100, Math.max(0, disc.score + totalPositiveBonusPoints));
+
+  return {
+    schemaVersion: '1.0.0',
+    exportedAt: new Date().toISOString(),
+    student,
+    summaryMetrics: {
+      baseDisciplineScore: 100,
+      totalViolationDeduction: disc.totalDeducted,
+      totalPositiveBonusPoints,
+      netProfileScore,
+      statusLabel: disc.status?.label || 'Sangat Baik',
+      totalViolationsCount: stViolations.length,
+      totalGoodProfileNotesCount: stNotes.length,
+      totalJournalsCount: stJournals.length,
+      totalCounselingCount: stCounseling.length,
+      totalKemensosRecordsCount: stKemensos.length,
+    },
+    profileHistoryNotes: stNotes,
+    violations: stViolations,
+    kemensosLogRecords: stKemensos,
+    dailyJournals: stJournals,
+    counseling: stCounseling,
+    medicalRecords: stMedical,
+    leaves: stLeaves,
+  };
+}
+
+export function downloadStudentProfileHistoryJSON(archive: StudentProfileJSONArchive): void {
+  const cleanName = (archive.student.name || 'Siswa').replace(/[^a-zA-Z0-9]/g, '_');
+  const dateStr = new Date().toISOString().split('T')[0];
+  const filename = `Riwayat_Profil_${cleanName}_${archive.student.id}_${dateStr}.json`;
+
+  const blob = new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function downloadAllStudentsProfileHistoryJSON(
+  students: Student[],
+  violations: Violation[],
+  profileNotes: StudentProfileHistoryNote[],
+  dailyJournals: DailyJournal[],
+  counseling: Counseling[],
+  medicalRecords: MedicalRecord[],
+  leaves: Leave[],
+  config?: AppConfig
+): void {
+  const archives = students.map((st) =>
+    buildStudentProfileJSONArchive(
+      st,
+      violations,
+      profileNotes,
+      dailyJournals,
+      counseling,
+      medicalRecords,
+      leaves,
+      config
+    )
+  );
+  const payload = {
+    schemaVersion: '1.0.0',
+    exportedAt: new Date().toISOString(),
+    totalStudents: students.length,
+    totalProfileNotes: profileNotes.length,
+    totalViolations: violations.length,
+    studentProfiles: archives,
+  };
+
+  const dateStr = new Date().toISOString().split('T')[0];
+  const filename = `Arsip_JSON_Riwayat_Profil_Semua_Siswa_${dateStr}.json`;
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+// --- DAILY ACTIVITY TRACKER (GENERAL DAILY EVENTS & MILESTONES) ---
+export function loadDailyActivities(): DailyActivityEvent[] {
+  try {
+    const raw = localStorage.getItem('sr_daily_activities_json');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {
+    console.error('Failed to load daily activities JSON:', e);
+  }
+  return [];
+}
+
+export function saveDailyActivities(activities: DailyActivityEvent[]): void {
+  try {
+    localStorage.setItem('sr_daily_activities_json', JSON.stringify(activities));
+    localStorage.setItem('sr_last_daily_activity_saved_at', new Date().toISOString());
+  } catch (e) {
+    console.error('Failed to save daily activities JSON:', e);
+  }
+}
+
+// --- STUDENT DATABASE ACTIVITY & AUDIT LOGS ---
+const STUDENT_DB_LOGS_KEY = 'sr_student_database_logs_json';
+const STUDENT_DB_LAST_SAVE_KEY = 'sr_last_student_db_save_at';
+
+export function loadStudentDatabaseLogs(): StudentDatabaseLog[] {
+  try {
+    const raw = localStorage.getItem(STUDENT_DB_LOGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {
+    console.error('Failed to load student database logs:', e);
+  }
+  return [];
+}
+
+export function saveStudentDatabaseLogs(logs: StudentDatabaseLog[]): void {
+  try {
+    const trimmed = logs.slice(0, 200);
+    localStorage.setItem(STUDENT_DB_LOGS_KEY, JSON.stringify(trimmed));
+  } catch (e) {
+    console.error('Failed to save student database logs:', e);
+  }
+}
+
+export function clearStudentDatabaseLogs(): void {
+  try {
+    localStorage.setItem(STUDENT_DB_LOGS_KEY, JSON.stringify([]));
+  } catch (e) {
+    console.error('Failed to clear student database logs:', e);
+  }
+}
+
+export function loadLastStudentDbSaveTime(): string | null {
+  try {
+    return localStorage.getItem(STUDENT_DB_LAST_SAVE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastStudentDbSaveTime(isoTime: string = new Date().toISOString()): string {
+  try {
+    localStorage.setItem(STUDENT_DB_LAST_SAVE_KEY, isoTime);
+  } catch (e) {
+    console.error('Failed to save last student DB save time:', e);
+  }
+  return isoTime;
+}
+
+
 
 
 

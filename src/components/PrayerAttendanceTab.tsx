@@ -7,7 +7,9 @@ import {
   Leave,
   MedicalRecord,
   DailyJournal,
-  AppConfig
+  AppConfig,
+  MenstruationRecord,
+  Violation
 } from '../types';
 import { ChecklistTab } from './ChecklistTab';
 import { playAttendanceVoice, playChimeBeep, primeAttendanceAudio } from '../utils/attendanceAudio';
@@ -61,7 +63,10 @@ import {
   Sun,
   Moon,
   Bookmark,
-  Trash2
+  Trash2,
+  Lock,
+  Unlock,
+  ShieldAlert
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -188,6 +193,11 @@ interface PrayerAttendanceTabProps {
   onAskConfirm?: (title: string, message: string) => Promise<boolean>;
   onSync?: () => void;
   isSyncing?: boolean;
+  currentUserName?: string;
+  menstruationRecords?: MenstruationRecord[];
+  violations?: Violation[];
+  onSaveViolation?: (violation: Violation, isEdit: boolean) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
 interface StudentQRCodeProps {
@@ -492,7 +502,12 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
   onShowToast,
   onAskConfirm,
   onSync,
-  isSyncing
+  isSyncing,
+  currentUserName,
+  menstruationRecords = [],
+  violations = [],
+  onSaveViolation,
+  onNavigateTab
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'face' | 'scanner' | 'cards' | 'checklist' | 'recap'>(initialSubTab);
 
@@ -506,7 +521,47 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [selectedPrayerTime, setSelectedPrayerTime] = useState<string>(getSuggestedSession());
   const [sessionCategoryFilter, setSessionCategoryFilter] = useState<'Semua' | 'Sholat' | 'Makan' | 'Kegiatan'>('Semua');
-  const [officerName, setOfficerName] = useState<string>(config.waliAsuhList[0]?.split('|')[0] || config.waliAsrama || 'Pembina Asrama');
+  const [officerName, setOfficerName] = useState<string>(
+    currentUserName || config.waliAsuhList[0]?.split('|')[0] || config.waliAsrama || 'Pembina Asrama'
+  );
+
+  // Auto-Late Cutoff & Session Lock / Finalization States (PRD Improvements)
+  const DEFAULT_SESSION_CUTOFFS: Record<string, string> = {
+    Subuh: '05:15',
+    Dhuha: '07:45',
+    Dzuhur: '12:30',
+    Ashar: '15:45',
+    Maghrib: '18:25',
+    Isya: '19:45',
+    'Tahajjud / Qiyamul Lail': '04:00'
+  };
+  const [autoLateEnabled, setAutoLateEnabled] = useState<boolean>(true);
+  const [sessionCutoffTime, setSessionCutoffTime] = useState<string>(
+    DEFAULT_SESSION_CUTOFFS[getSuggestedSession()] || ''
+  );
+
+  const SESSION_LOCKS_KEY = 'sr_prayer_session_locks';
+  const [sessionLocks, setSessionLocks] = useState<Record<string, { lockedBy: string; lockedAt: string }>>(() => {
+    try {
+      const saved = localStorage.getItem(SESSION_LOCKS_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const activeSessionKey = `${selectedDate}::${selectedPrayerTime}`;
+  const activeSessionLock = sessionLocks[activeSessionKey] || null;
+
+  useEffect(() => {
+    setSessionCutoffTime(DEFAULT_SESSION_CUTOFFS[selectedPrayerTime] || '');
+  }, [selectedPrayerTime]);
+
+  useEffect(() => {
+    if (currentUserName) {
+      setOfficerName(currentUserName);
+    }
+  }, [currentUserName]);
   const [manualInputId, setManualInputId] = useState<string>('');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [lastScannedResult, setLastScannedResult] = useState<{
@@ -669,9 +724,13 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
   const studentsRef = useRef(students);
   const leavesRef = useRef(leaves);
   const medicalRecordsRef = useRef(medicalRecords);
+  const menstruationRecordsRef = useRef(menstruationRecords);
   const selectedDateRef = useRef(selectedDate);
   const selectedPrayerTimeRef = useRef(selectedPrayerTime);
   const officerNameRef = useRef(officerName);
+  const autoLateEnabledRef = useRef(autoLateEnabled);
+  const sessionCutoffTimeRef = useRef(sessionCutoffTime);
+  const activeSessionLockRef = useRef(activeSessionLock);
   const onSavePrayerAttendanceRef = useRef(onSavePrayerAttendance);
 
   useEffect(() => {
@@ -679,18 +738,88 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
     studentsRef.current = students;
     leavesRef.current = leaves;
     medicalRecordsRef.current = medicalRecords;
+    menstruationRecordsRef.current = menstruationRecords;
     selectedDateRef.current = selectedDate;
     selectedPrayerTimeRef.current = selectedPrayerTime;
     officerNameRef.current = officerName;
+    autoLateEnabledRef.current = autoLateEnabled;
+    sessionCutoffTimeRef.current = sessionCutoffTime;
+    activeSessionLockRef.current = activeSessionLock;
     onSavePrayerAttendanceRef.current = onSavePrayerAttendance;
   });
+
+  const isStudentOnMenstruation = useCallback((studentId: string, studentName: string, records: MenstruationRecord[], prayerTime: string): boolean => {
+    const sDef = getSessionDef(prayerTime);
+    if (sDef.category !== 'Sholat') return false;
+    const sid = String(studentId).trim().toLowerCase();
+    const sname = String(studentName).trim().toLowerCase();
+    return records.some(
+      (r) =>
+        r.status === 'Sedang Haid' &&
+        (String(r.studentId).trim().toLowerCase() === sid ||
+          String(r.studentName).trim().toLowerCase() === sname)
+    );
+  }, []);
+
+  const isLateNowForSession = useCallback((dateStr: string): boolean => {
+    if (!autoLateEnabledRef.current || !sessionCutoffTimeRef.current) return false;
+    const now = new Date();
+    const localToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (dateStr !== localToday) return false;
+    const currentHHmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    return currentHHmm > sessionCutoffTimeRef.current;
+  }, []);
+
+  const handleToggleSessionLock = async () => {
+    const key = activeSessionKey;
+    if (activeSessionLock) {
+      const ok = onAskConfirm
+        ? await onAskConfirm(
+            'Buka Kunci Sesi?',
+            `Sesi ${selectedPrayerTime} (${selectedDate}) telah difinalisasi oleh ${activeSessionLock.lockedBy}. Buka kunci agar bisa diubah kembali?`
+          )
+        : true;
+      if (!ok) return;
+      const next = { ...sessionLocks };
+      delete next[key];
+      setSessionLocks(next);
+      try {
+        localStorage.setItem(SESSION_LOCKS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      onShowToast?.('Kunci Sesi Dibuka', `Sesi ${selectedPrayerTime} kini dapat diedit kembali.`, 'info');
+    } else {
+      const ok = onAskConfirm
+        ? await onAskConfirm(
+            'Finalisasi & Kunci Sesi?',
+            `Mengunci sesi ${selectedPrayerTime} (${selectedDate}) mencegah perubahan tidak sengaja oleh perangkat/petugas lain. Lanjutkan?`
+          )
+        : true;
+      if (!ok) return;
+      const next = {
+        ...sessionLocks,
+        [key]: {
+          lockedBy: officerName || 'Petugas Asrama',
+          lockedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+        }
+      };
+      setSessionLocks(next);
+      try {
+        localStorage.setItem(SESSION_LOCKS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      onShowToast?.('Sesi Difinalisasi', `Sesi ${selectedPrayerTime} dikunci oleh ${officerName}.`, 'success');
+    }
+  };
 
   const lastScanTimeRef = useRef<{ code: string; time: number }>({ code: '', time: 0 });
 
   // Web Serial API Connection Handler for Arduino/ESP32 RFID Readers
   const connectWebSerial = async () => {
     if (!('serial' in navigator)) {
-      alert('Browser Anda belum mendukung Web Serial API. Silakan gunakan Google Chrome atau Microsoft Edge pada PC/Laptop.');
+      onShowToast?.('Browser Tidak Didukung', 'Gunakan Google Chrome atau Microsoft Edge pada PC/Laptop untuk Web Serial API.', 'warning');
       return;
     }
     try {
@@ -763,6 +892,16 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
 
   // Process a Scanned Student ID or RFID Tag UID (Supports Plain ID or JSON Payload)
   const handleProcessScan = (rawScannedCode: string) => {
+    if (activeSessionLockRef.current) {
+      playBeep('error');
+      onShowToast?.(
+        'Sesi Terkunci',
+        `Sesi ${selectedPrayerTimeRef.current} sudah difinalisasi oleh ${activeSessionLockRef.current.lockedBy}. Buka kunci sesi untuk mengubah data.`,
+        'warning'
+      );
+      return;
+    }
+
     let extractedCode = rawScannedCode.trim();
     if (!extractedCode) return;
 
@@ -800,6 +939,7 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
     const currentAttendance = prayerAttendanceRef.current;
     const currentLeaves = leavesRef.current;
     const currentMedical = medicalRecordsRef.current;
+    const currentMenstruation = menstruationRecordsRef.current;
     const curDate = selectedDateRef.current;
     const curPrayer = selectedPrayerTimeRef.current;
     const curOfficer = officerNameRef.current;
@@ -842,6 +982,10 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
           String(m.studentName).trim().toLowerCase() === String(foundStudent.name).trim().toLowerCase())
     );
 
+    // Check active Udzur Syar'i / Haid for Sholat sessions
+    const onMenstruation = isStudentOnMenstruation(foundStudent.id, foundStudent.name, currentMenstruation, curPrayer);
+    const isLate = isLateNowForSession(curDate);
+
     let defaultStatus: PrayerAttendance['status'] = 'Hadir';
     let statusMessage = 'Presensi sholat berhasil dicatat (Hadir).';
 
@@ -855,6 +999,16 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
       statusMessage = 'Siswa terdeteksi sedang Perawatan / Sakit UKS (Presensi Otomatis Disesuaikan).';
       playBeep('warning');
       speakAttendance(foundStudent.name, 'Sakit');
+    } else if (onMenstruation) {
+      defaultStatus = 'Udzur Syar\'i / Haid';
+      statusMessage = 'Siswi terdeteksi sedang Udzur Syar\'i / Haid (Presensi Otomatis Disesuaikan).';
+      playBeep('warning');
+      speakAttendance(foundStudent.name, 'Hadir');
+    } else if (isLate) {
+      defaultStatus = 'Terlambat';
+      statusMessage = `Tercatat Terlambat (melewati batas waktu ${sessionCutoffTimeRef.current}).`;
+      playBeep('warning');
+      speakAttendance(foundStudent.name, 'Telat');
     } else {
       playBeep('success');
       speakAttendance(foundStudent.name, 'Hadir');
@@ -862,39 +1016,49 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
 
     const nowTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-    // Check if attendance already exists for this prayer & date
-    const existingIndex = currentAttendance.findIndex(
+    // Strict deduplication: remove any old record for this student+date+prayer
+    const existingRecord = currentAttendance.find(
       (p) =>
         p.date === curDate &&
         p.prayerTime === curPrayer &&
         String(p.studentId).trim().toLowerCase() === String(foundStudent.id).trim().toLowerCase()
     );
+    const otherRecords = currentAttendance.filter(
+      (p) =>
+        !(
+          p.date === curDate &&
+          p.prayerTime === curPrayer &&
+          String(p.studentId).trim().toLowerCase() === String(foundStudent.id).trim().toLowerCase()
+        )
+    );
 
-    let updatedList = [...currentAttendance];
-    if (existingIndex >= 0) {
-      updatedList[existingIndex] = {
-        ...updatedList[existingIndex],
-        timestamp: nowTime,
-        status: defaultStatus,
-        scannedBy: curOfficer
-      };
+    const nextRecord: PrayerAttendance = existingRecord
+      ? {
+          ...existingRecord,
+          timestamp: nowTime,
+          status: defaultStatus,
+          method: 'QR',
+          scannedBy: curOfficer
+        }
+      : {
+          id: `PA-${Date.now().toString().slice(-6)}-${foundStudent.id}`,
+          studentId: foundStudent.id,
+          studentName: foundStudent.name,
+          class: foundStudent.class,
+          dorm: foundStudent.dorm,
+          prayerTime: curPrayer,
+          date: curDate,
+          timestamp: nowTime,
+          status: defaultStatus,
+          method: 'QR',
+          scannedBy: curOfficer
+        };
+
+    if (existingRecord) {
       statusMessage += ' (Data diperbarui)';
-    } else {
-      const newRecord: PrayerAttendance = {
-        id: `PA-${Date.now().toString().slice(-6)}-${foundStudent.id}`,
-        studentId: foundStudent.id,
-        studentName: foundStudent.name,
-        class: foundStudent.class,
-        dorm: foundStudent.dorm,
-        prayerTime: curPrayer,
-        date: curDate,
-        timestamp: nowTime,
-        status: defaultStatus,
-        scannedBy: curOfficer
-      };
-      updatedList = [newRecord, ...updatedList];
     }
 
+    const updatedList = [nextRecord, ...otherRecords];
     prayerAttendanceRef.current = updatedList;
     onSavePrayerAttendanceRef.current(updatedList);
     setLastScannedResult({
@@ -911,12 +1075,22 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
   // Face Recognition Attendance Recording Handler
   const handleRecordFaceAttendance = useCallback(
     (student: Student, confidence: number, snapshotUrl?: string) => {
+      if (activeSessionLockRef.current) {
+        onShowToast?.(
+          'Sesi Terkunci',
+          `Sesi ${selectedPrayerTimeRef.current} sudah difinalisasi oleh ${activeSessionLockRef.current.lockedBy}.`,
+          'warning'
+        );
+        return;
+      }
+
       const curDate = selectedDateRef.current;
       const curPrayer = selectedPrayerTimeRef.current;
       const curOfficer = officerNameRef.current;
       const currentAttendance = prayerAttendanceRef.current;
       const currentLeaves = leavesRef.current;
       const currentMedical = medicalRecordsRef.current;
+      const currentMenstruation = menstruationRecordsRef.current;
 
       const onLeave = currentLeaves.some(
         (l) =>
@@ -932,53 +1106,63 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
             String(m.studentName).trim().toLowerCase() === String(student.name).trim().toLowerCase())
       );
 
+      const onMenstruation = isStudentOnMenstruation(student.id, student.name, currentMenstruation, curPrayer);
+      const isLate = isLateNowForSession(curDate);
+
       let defaultStatus: PrayerAttendance['status'] = 'Hadir';
       if (onLeave) defaultStatus = 'Izin Pulang';
       else if (inUks) defaultStatus = 'Izin Sakit';
+      else if (onMenstruation) defaultStatus = 'Udzur Syar\'i / Haid';
+      else if (isLate) defaultStatus = 'Terlambat';
 
       const nowTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-      const existingIndex = currentAttendance.findIndex(
+      const existingRecord = currentAttendance.find(
         (p) =>
           p.date === curDate &&
           p.prayerTime === curPrayer &&
           String(p.studentId).trim().toLowerCase() === String(student.id).trim().toLowerCase()
       );
+      const otherRecords = currentAttendance.filter(
+        (p) =>
+          !(
+            p.date === curDate &&
+            p.prayerTime === curPrayer &&
+            String(p.studentId).trim().toLowerCase() === String(student.id).trim().toLowerCase()
+          )
+      );
 
-      let updatedList = [...currentAttendance];
-      if (existingIndex >= 0) {
-        updatedList[existingIndex] = {
-          ...updatedList[existingIndex],
-          timestamp: nowTime,
-          status: defaultStatus,
-          method: 'Face',
-          confidence,
-          photo: snapshotUrl || updatedList[existingIndex].photo,
-          scannedBy: curOfficer,
-        };
-      } else {
-        const newRecord: PrayerAttendance = {
-          id: `PA-${Date.now().toString().slice(-6)}-${student.id}`,
-          studentId: student.id,
-          studentName: student.name,
-          class: student.class,
-          dorm: student.dorm,
-          prayerTime: curPrayer,
-          date: curDate,
-          timestamp: nowTime,
-          status: defaultStatus,
-          method: 'Face',
-          confidence,
-          photo: snapshotUrl,
-          scannedBy: curOfficer,
-        };
-        updatedList = [newRecord, ...updatedList];
-      }
+      const nextRecord: PrayerAttendance = existingRecord
+        ? {
+            ...existingRecord,
+            timestamp: nowTime,
+            status: defaultStatus,
+            method: 'Face',
+            confidence,
+            photo: snapshotUrl || existingRecord.photo,
+            scannedBy: curOfficer
+          }
+        : {
+            id: `PA-${Date.now().toString().slice(-6)}-${student.id}`,
+            studentId: student.id,
+            studentName: student.name,
+            class: student.class,
+            dorm: student.dorm,
+            prayerTime: curPrayer,
+            date: curDate,
+            timestamp: nowTime,
+            status: defaultStatus,
+            method: 'Face',
+            confidence,
+            photo: snapshotUrl,
+            scannedBy: curOfficer
+          };
 
+      const updatedList = [nextRecord, ...otherRecords];
       prayerAttendanceRef.current = updatedList;
       onSavePrayerAttendanceRef.current(updatedList);
     },
-    []
+    [isLateNowForSession, isStudentOnMenstruation, onShowToast]
   );
 
   // Student Face Registration Callback
@@ -1110,71 +1294,116 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
     }
   }, [activeSubTab, isScannerActive, cameraFacingMode, selectedCameraId]);
 
-  // Bulk Mark Unscanned as Alpa (Fast Session Close)
-  const handleBulkMarkUnscannedAsAlpa = (unit?: 'SD' | 'SMP' | 'SMA') => {
-    const nowTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  // Bulk Mark Unscanned as Alpa (Fast Session Close with Confirmation + Udzur/Haid Integration)
+  const handleBulkMarkUnscannedAsAlpa = async (unit?: 'SD' | 'SMP' | 'SMA') => {
+    const safeUnit = typeof unit === 'string' && (unit === 'SD' || unit === 'SMP' || unit === 'SMA') ? unit : undefined;
+
+    if (activeSessionLock) {
+      onShowToast?.('Sesi Terkunci', `Sesi ${selectedPrayerTime} sudah difinalisasi oleh ${activeSessionLock.lockedBy}.`, 'warning');
+      return;
+    }
+
     const currentList = prayerAttendanceRef.current;
     const existingForSession = currentList.filter(
       (p) => p.date === selectedDate && p.prayerTime === selectedPrayerTime
     );
     const scannedStudentIds = new Set(existingForSession.map((p) => String(p.studentId).trim().toLowerCase()));
+    const targetStudents = safeUnit ? students.filter((s) => s.class === safeUnit) : students;
+    const unscannedStudents = targetStudents.filter(
+      (s) => !scannedStudentIds.has(String(s.id).trim().toLowerCase())
+    );
 
-    const targetStudents = unit ? students.filter((s) => s.class === unit) : students;
-    const newAlpaRecords: PrayerAttendance[] = [];
-
-    targetStudents.forEach((s) => {
-      const sid = String(s.id).trim().toLowerCase();
-      if (!scannedStudentIds.has(sid)) {
-        // Check if on active leave or in UKS
-        const onLeave = leaves.some(
-          (l) =>
-            l.status === 'Active' &&
-            (String(l.studentId).trim().toLowerCase() === sid || String(l.studentName).trim().toLowerCase() === String(s.name).trim().toLowerCase())
-        );
-        const inUks = medicalRecords.some(
-          (m) =>
-            (m.status === 'Dalam Perawatan' || m.status === 'Istirahat di Kamar') &&
-            (String(m.studentId).trim().toLowerCase() === sid || String(m.studentName).trim().toLowerCase() === String(s.name).trim().toLowerCase())
-        );
-
-        let autoStatus: PrayerAttendance['status'] = 'Alpa / Tanpa Keterangan';
-        if (onLeave) autoStatus = 'Izin Pulang';
-        else if (inUks) autoStatus = 'Izin Sakit';
-
-        newAlpaRecords.push({
-          id: `PA-ALPA-${Date.now().toString().slice(-5)}-${s.id}`,
-          studentId: s.id,
-          studentName: s.name,
-          class: s.class,
-          dorm: s.dorm,
-          prayerTime: selectedPrayerTime,
-          date: selectedDate,
-          timestamp: nowTime,
-          status: autoStatus,
-          note: autoStatus === 'Alpa / Tanpa Keterangan' ? 'Penutupan presensi belum scan' : undefined,
-          scannedBy: officerName
-        });
-      }
-    });
-
-    if (newAlpaRecords.length === 0) {
-      alert(`Semua murid ${unit ? unit : ''} sudah memiliki data presensi pada sesi ${selectedPrayerTime}.`);
+    if (unscannedStudents.length === 0) {
+      onShowToast?.(
+        'Semua Sudah Terdata',
+        `Semua murid ${safeUnit || ''} sudah memiliki status presensi pada sesi ${selectedPrayerTime}.`,
+        'info'
+      );
       return;
     }
+
+    const confirmed = onAskConfirm
+      ? await onAskConfirm(
+          `Tutup Sesi ${selectedPrayerTime}?`,
+          `Menandai ${unscannedStudents.length} murid${safeUnit ? ` (${safeUnit})` : ''} yang belum scan sebagai Alpa (siswi sedang Haid, siswa Izin Pulang, & sakit UKS tetap otomatis disesuaikan). Lanjutkan?`
+        )
+      : true;
+    if (!confirmed) return;
+
+    const nowTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    const newAlpaRecords: PrayerAttendance[] = [];
+    let udzurCount = 0;
+    let alpaCount = 0;
+
+    unscannedStudents.forEach((s) => {
+      const sid = String(s.id).trim().toLowerCase();
+      const onLeave = leaves.some(
+        (l) =>
+          l.status === 'Active' &&
+          (String(l.studentId).trim().toLowerCase() === sid || String(l.studentName).trim().toLowerCase() === String(s.name).trim().toLowerCase())
+      );
+      const inUks = medicalRecords.some(
+        (m) =>
+          (m.status === 'Dalam Perawatan' || m.status === 'Istirahat di Kamar') &&
+          (String(m.studentId).trim().toLowerCase() === sid || String(m.studentName).trim().toLowerCase() === String(s.name).trim().toLowerCase())
+      );
+      const onMenstruation = isStudentOnMenstruation(s.id, s.name, menstruationRecords, selectedPrayerTime);
+
+      let autoStatus: PrayerAttendance['status'] = 'Alpa / Tanpa Keterangan';
+      if (onLeave) autoStatus = 'Izin Pulang';
+      else if (inUks) autoStatus = 'Izin Sakit';
+      else if (onMenstruation) {
+        autoStatus = 'Udzur Syar\'i / Haid';
+        udzurCount += 1;
+      } else {
+        alpaCount += 1;
+      }
+
+      newAlpaRecords.push({
+        id: `PA-ALPA-${Date.now().toString().slice(-5)}-${s.id}`,
+        studentId: s.id,
+        studentName: s.name,
+        class: s.class,
+        dorm: s.dorm,
+        prayerTime: selectedPrayerTime,
+        date: selectedDate,
+        timestamp: nowTime,
+        status: autoStatus,
+        method: 'Manual',
+        note: autoStatus === 'Alpa / Tanpa Keterangan' ? 'Penutupan presensi belum scan' : undefined,
+        scannedBy: officerName
+      });
+    });
 
     const finalAlpaRecords = [...newAlpaRecords, ...currentList];
     prayerAttendanceRef.current = finalAlpaRecords;
     onSavePrayerAttendance(finalAlpaRecords);
     playBeep('warning');
-    onShowToast?.('Presensi Ditutup', `Berhasil menandai ${newAlpaRecords.length} murid belum scan sebagai Alpa / Tidak Hadir.`, 'warning');
+    onShowToast?.(
+      'Presensi Sesi Ditutup',
+      `${alpaCount} Alpa${udzurCount > 0 ? `, ${udzurCount} Udzur/Haid otomatis` : ''} berhasil dicatat oleh ${officerName}.`,
+      'warning'
+    );
   };
 
-  // Mark All Students as Hadir for selected session & date
-  const handleMarkAllHadir = (unit?: 'SD' | 'SMP' | 'SMA') => {
-    const targetStudents = unit ? students.filter(s => s.class === unit) : students;
-    
-    // Remove confirmation as requested
-    
+  // Mark All Students as Hadir for selected session & date (with confirmation & Udzur/Sakit/Pulang preservation)
+  const handleMarkAllHadir = async (unit?: 'SD' | 'SMP' | 'SMA') => {
+    const safeUnit = typeof unit === 'string' && (unit === 'SD' || unit === 'SMP' || unit === 'SMA') ? unit : undefined;
+
+    if (activeSessionLock) {
+      onShowToast?.('Sesi Terkunci', `Sesi ${selectedPrayerTime} sudah difinalisasi oleh ${activeSessionLock.lockedBy}.`, 'warning');
+      return;
+    }
+
+    const targetStudents = safeUnit ? students.filter((s) => s.class === safeUnit) : students;
+    const confirmed = onAskConfirm
+      ? await onAskConfirm(
+          `Tandai Hadir Massal${safeUnit ? ` (${safeUnit})` : ''}?`,
+          `Menandai ${targetStudents.length} siswa pada sesi ${selectedPrayerTime} sebagai Hadir (Izin Pulang, Sakit UKS, & Udzur Haid tetap dipertahankan otomatis).`
+        )
+      : true;
+    if (!confirmed) return;
+
     const nowTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
     const currentList = prayerAttendanceRef.current;
     const existingForSession = currentList.filter(
@@ -1188,7 +1417,6 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
       const sid = String(s.id).trim().toLowerCase();
       const existing = existingMap.get(sid);
 
-      // Check active leave / medical status for smart default
       const onLeave = leaves.some(
         (l) =>
           l.status === 'Active' &&
@@ -1199,14 +1427,17 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
           (m.status === 'Dalam Perawatan' || m.status === 'Istirahat di Kamar') &&
           (String(m.studentId).trim().toLowerCase() === sid || String(m.studentName).trim().toLowerCase() === String(s.name).trim().toLowerCase())
       );
+      const onMenstruation = isStudentOnMenstruation(s.id, s.name, menstruationRecords, selectedPrayerTime);
 
       let defaultStatus: PrayerAttendance['status'] = 'Hadir';
       if (onLeave) defaultStatus = 'Izin Pulang';
       else if (inUks) defaultStatus = 'Izin Sakit';
+      else if (onMenstruation) defaultStatus = 'Udzur Syar\'i / Haid';
 
-      // Keep official sick / leave excuses, but explicitly set Belum Scan or Alpa to HADIR!
       const finalStatus: PrayerAttendance['status'] =
-        existing?.status === 'Izin Sakit' || existing?.status === 'Izin Pulang'
+        existing?.status === 'Izin Sakit' ||
+        existing?.status === 'Izin Pulang' ||
+        existing?.status === 'Udzur Syar\'i / Haid'
           ? existing.status
           : defaultStatus;
 
@@ -1220,25 +1451,27 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
         date: selectedDate,
         timestamp: nowTime,
         status: finalStatus,
-        note: existing?.note || (unit ? `Presensi Massal Hadir ${unit}` : 'Presensi Massal Hadir Semua'),
+        method: 'Manual',
+        note: existing?.note || (safeUnit ? `Presensi Massal Hadir ${safeUnit}` : 'Presensi Massal Hadir Semua'),
         scannedBy: officerName
       };
     });
 
-    const otherRecords = currentList.filter(
-      (p) => {
-        // Keep records from other sessions/dates
-        if (!(p.date === selectedDate && p.prayerTime === selectedPrayerTime)) return true;
-        // Keep records from THIS session if the student is NOT in the target group
-        if (unit && p.class !== unit) return true;
-        return false;
-      }
-    );
+    const otherRecords = currentList.filter((p) => {
+      if (!(p.date === selectedDate && p.prayerTime === selectedPrayerTime)) return true;
+      if (safeUnit && p.class !== safeUnit) return true;
+      return false;
+    });
 
     const finalRecords = [...newRecords, ...otherRecords];
     prayerAttendanceRef.current = finalRecords;
     onSavePrayerAttendance(finalRecords);
     playBeep('success');
+    onShowToast?.(
+      'Presensi Massal Tersimpan',
+      `${newRecords.length} murid${safeUnit ? ` (${safeUnit})` : ''} diperbarui pada sesi ${selectedPrayerTime}.`,
+      'success'
+    );
   };
 
   // Update status for a single student directly with strict deduplication
@@ -1249,6 +1482,11 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
     studentDorm: string,
     newStatus: PrayerAttendance['status']
   ) => {
+    if (activeSessionLock) {
+      onShowToast?.('Sesi Terkunci', `Buka kunci sesi ${selectedPrayerTime} terlebih dahulu untuk mengubah status.`, 'warning');
+      return;
+    }
+
     const nowTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
     const sid = String(studentId).trim().toLowerCase();
     const currentList = prayerAttendanceRef.current;
@@ -1270,11 +1508,10 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
       date: selectedDate,
       timestamp: nowTime,
       status: newStatus,
+      method: 'Manual',
       scannedBy: officerName
     };
 
-    // Filter out ANY previous record for this student on this date & prayerTime
-    // This strictly eliminates duplicate records and guarantees immediate consistency!
     const filteredList = currentList.filter(
       (p) =>
         !(
@@ -1285,7 +1522,7 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
     );
 
     const updatedList = [newRecord, ...filteredList];
-    prayerAttendanceRef.current = updatedList; // Update ref immediately to prevent race conditions
+    prayerAttendanceRef.current = updatedList;
     onSavePrayerAttendance(updatedList);
 
     if (newStatus === 'Hadir') {
@@ -1303,6 +1540,8 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
     } else if (newStatus === 'Izin Pulang') {
       playBeep('warning');
       speakAttendance(studentName, 'Izin Pulang');
+    } else if (newStatus === 'Udzur Syar\'i / Haid') {
+      playBeep('warning');
     }
   };
 
@@ -1317,7 +1556,6 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
     const existingRec = todaySessionMap.get(sid);
     const currentStatus = existingRec ? existingRec.status : 'Belum Scan';
 
-    // Toggle: if currently Hadir -> switch to Alpa; otherwise switch to Hadir!
     const nextStatus: PrayerAttendance['status'] =
       currentStatus === 'Hadir' ? 'Alpa / Tanpa Keterangan' : 'Hadir';
 
@@ -1327,6 +1565,10 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
   // Batch update for selected students in checklist modal
   const handleBatchSetStatus = (targetStatus: PrayerAttendance['status']) => {
     if (selectedChecklistIds.length === 0) return;
+    if (activeSessionLock) {
+      onShowToast?.('Sesi Terkunci', `Buka kunci sesi ${selectedPrayerTime} terlebih dahulu untuk mengubah status.`, 'warning');
+      return;
+    }
 
     const nowTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
     const targetSet = new Set(selectedChecklistIds.map((id) => String(id).trim().toLowerCase()));
@@ -1336,34 +1578,33 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
 
     targetStudents.forEach((s) => {
       const sid = String(s.id).trim().toLowerCase();
-      const existingIndex = updatedList.findIndex(
+      const existing = updatedList.find(
         (p) =>
           p.date === selectedDate &&
           p.prayerTime === selectedPrayerTime &&
           String(p.studentId).trim().toLowerCase() === sid
       );
-
-      if (existingIndex >= 0) {
-        updatedList[existingIndex] = {
-          ...updatedList[existingIndex],
-          status: targetStatus,
-          timestamp: nowTime,
-          scannedBy: officerName
-        };
-      } else {
-        updatedList.unshift({
-          id: `PA-BATCH-${Date.now().toString().slice(-5)}-${s.id}`,
-          studentId: s.id,
-          studentName: s.name,
-          class: s.class,
-          dorm: s.dorm,
-          prayerTime: selectedPrayerTime,
-          date: selectedDate,
-          timestamp: nowTime,
-          status: targetStatus,
-          scannedBy: officerName
-        });
-      }
+      updatedList = updatedList.filter(
+        (p) =>
+          !(
+            p.date === selectedDate &&
+            p.prayerTime === selectedPrayerTime &&
+            String(p.studentId).trim().toLowerCase() === sid
+          )
+      );
+      updatedList.unshift({
+        id: existing?.id || `PA-BATCH-${Date.now().toString().slice(-5)}-${s.id}`,
+        studentId: s.id,
+        studentName: s.name,
+        class: s.class,
+        dorm: s.dorm,
+        prayerTime: selectedPrayerTime,
+        date: selectedDate,
+        timestamp: nowTime,
+        status: targetStatus,
+        method: 'Manual',
+        scannedBy: officerName
+      });
     });
 
     prayerAttendanceRef.current = updatedList;
@@ -1372,7 +1613,7 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
     playBeep('success');
   };
 
-  // Stats calculation for today's selected session
+  // Stats calculation for today's selected session (strictly deduplicated!)
   const todaySessionRecords = useMemo(() => {
     return prayerAttendance.filter(
       (p) => p.date === selectedDate && p.prayerTime === selectedPrayerTime
@@ -1381,7 +1622,6 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
 
   const todaySessionMap = useMemo(() => {
     const map = new Map<string, PrayerAttendance>();
-    // First occurrence (newest prepended record) wins!
     for (const p of todaySessionRecords) {
       const sid = String(p.studentId).trim().toLowerCase();
       if (!map.has(sid)) {
@@ -1391,18 +1631,93 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
     return map;
   }, [todaySessionRecords]);
 
+  const uniqueSessionRecords = useMemo(
+    () => Array.from(todaySessionMap.values()),
+    [todaySessionMap]
+  );
+
   const stats = useMemo(() => {
     const total = students.length;
-    const recorded = todaySessionRecords.length;
-    const hadir = todaySessionRecords.filter((p) => p.status === 'Hadir').length;
-    const terlambat = todaySessionRecords.filter((p) => p.status === 'Terlambat').length;
-    const izinSakit = todaySessionRecords.filter((p) => p.status === 'Izin Sakit').length;
-    const izinPulang = todaySessionRecords.filter((p) => p.status === 'Izin Pulang').length;
-    const alpa = todaySessionRecords.filter((p) => p.status === 'Alpa / Tanpa Keterangan').length;
+    const recorded = uniqueSessionRecords.length;
+    const hadir = uniqueSessionRecords.filter((p) => p.status === 'Hadir').length;
+    const terlambat = uniqueSessionRecords.filter((p) => p.status === 'Terlambat').length;
+    const izinSakit = uniqueSessionRecords.filter((p) => p.status === 'Izin Sakit').length;
+    const izinPulang = uniqueSessionRecords.filter((p) => p.status === 'Izin Pulang').length;
+    const udzurHaid = uniqueSessionRecords.filter((p) => p.status === 'Udzur Syar\'i / Haid').length;
+    const alpa = uniqueSessionRecords.filter((p) => p.status === 'Alpa / Tanpa Keterangan').length;
     const belumScan = Math.max(0, total - recorded);
 
-    return { total, recorded, hadir, terlambat, izinSakit, izinPulang, alpa, belumScan };
-  }, [students.length, todaySessionRecords]);
+    return { total, recorded, hadir, terlambat, izinSakit, izinPulang, udzurHaid, alpa, belumScan };
+  }, [students.length, uniqueSessionRecords]);
+
+  // 1-Click Escalate Alpa Sholat -> Pelanggaran (with duplicate prevention!)
+  const handleEscalateAlpaToViolations = async (singleStudent?: PrayerAttendance) => {
+    if (!onSaveViolation) {
+      onShowToast?.('Integrasi Tidak Tersedia', 'Handler penyimpanan pelanggaran belum aktif.', 'warning');
+      return;
+    }
+
+    const targets = singleStudent
+      ? [singleStudent]
+      : uniqueSessionRecords.filter((r) => r.status === 'Alpa / Tanpa Keterangan');
+
+    if (targets.length === 0) {
+      onShowToast?.('Tidak Ada Siswa Alpa', `Belum ada siswa berstatus Alpa pada sesi ${selectedPrayerTime}.`, 'info');
+      return;
+    }
+
+    const violationLabel = `Tidak mengikuti ${selectedPrayerTime} berjamaah tanpa keterangan (Alpa)`;
+    const nonDuplicateTargets = targets.filter((rec) => {
+      const sid = String(rec.studentId).trim().toLowerCase();
+      return !violations.some(
+        (v) =>
+          String(v.studentId).trim().toLowerCase() === sid &&
+          v.date === selectedDate &&
+          v.violation.toLowerCase().includes(selectedPrayerTime.toLowerCase())
+      );
+    });
+
+    if (nonDuplicateTargets.length === 0) {
+      onShowToast?.(
+        'Sudah Tercatat di Pelanggaran',
+        `Seluruh siswa Alpa pada sesi ${selectedPrayerTime} (${selectedDate}) sudah tercatat di data pelanggaran.`,
+        'info'
+      );
+      return;
+    }
+
+    const confirmed = onAskConfirm
+      ? await onAskConfirm(
+          'Catat Alpa Sholat ke Pelanggaran?',
+          `Akan membuat ${nonDuplicateTargets.length} laporan pelanggaran Tingkat 1 untuk siswa Alpa sesi ${selectedPrayerTime} (${selectedDate}) atas nama pelapor ${officerName}. Lanjutkan?`
+        )
+      : true;
+    if (!confirmed) return;
+
+    nonDuplicateTargets.forEach((rec, idx) => {
+      const newViolation: Violation = {
+        id: `v-pa-${Date.now() + idx}-${rec.studentId}`,
+        studentId: rec.studentId,
+        studentName: rec.studentName,
+        date: selectedDate,
+        level: 1,
+        violation: violationLabel,
+        sanction: 'Teguran lisan, pembinaan ibadah, dan surat pernyataan disiplin sholat berjamaah.',
+        note: `Otomatis terintegrasi dari Absen Sesi ${selectedPrayerTime} (${selectedDate}) — Asrama ${rec.dorm}.`,
+        reporter: officerName || 'Petugas Asrama',
+        semester: config.semester || 'Genap',
+        academicYear: config.academicYear || '2025/2026',
+        status: 'Baru'
+      };
+      onSaveViolation(newViolation, false);
+    });
+
+    onShowToast?.(
+      'Tercatat di Modul Pelanggaran',
+      `${nonDuplicateTargets.length} laporan pelanggaran Alpa ${selectedPrayerTime} berhasil dibuat.`,
+      'success'
+    );
+  };
 
   // Card filter students
   const filteredStudentsForCards = useMemo(() => {
@@ -1454,7 +1769,7 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
       : prayerAttendance;
 
     if (recordsToSave.length === 0) {
-      alert('Tidak ada data absensi sholat untuk disimpan atau diunduh.');
+      onShowToast?.('Data Kosong', 'Tidak ada data absensi sholat untuk disimpan atau diunduh.', 'warning');
       return;
     }
 
@@ -1472,6 +1787,7 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    onShowToast?.('JSON Absensi Diunduh', `${recordsToSave.length} rekam absensi disimpan ke ${filename}.`, 'success');
   };
 
   // Import Prayer Attendance Data from JSON File
@@ -1485,7 +1801,7 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
         const content = evt.target?.result as string;
         const parsed = JSON.parse(content);
         if (!Array.isArray(parsed)) {
-          alert('Format file JSON tidak valid. Isi data harus berupa daftar array rekam absensi sholat.');
+          onShowToast?.('Format JSON Tidak Valid', 'Isi file harus berupa daftar array rekam absensi sholat.', 'error');
           return;
         }
 
@@ -1494,20 +1810,28 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
         );
 
         if (validRecords.length === 0) {
-          alert('File JSON tidak berisi rekam data absensi sholat yang valid.');
+          onShowToast?.('Data Kosong', 'File JSON tidak berisi rekam data absensi sholat yang valid.', 'warning');
           return;
         }
 
-        // Merge without duplicate IDs
-        const existingIds = new Set(prayerAttendance.map((p) => p.id));
-        const newRecords = validRecords.filter((r) => !existingIds.has(r.id));
+        // Merge without duplicate (date + prayerTime + studentId)
+        const existingCompositeKeys = new Set(
+          prayerAttendance.map((p) => `${p.date}|${p.prayerTime}|${String(p.studentId).trim().toLowerCase()}`)
+        );
+        const newRecords = validRecords.filter(
+          (r) => !existingCompositeKeys.has(`${r.date}|${r.prayerTime}|${String(r.studentId).trim().toLowerCase()}`)
+        );
 
         const combined = [...newRecords, ...prayerAttendance];
         prayerAttendanceRef.current = combined;
         onSavePrayerAttendance(combined);
-        alert(`Berhasil mengimpor ${newRecords.length} rekam absensi baru dari file JSON! Total data saat ini: ${combined.length}`);
+        onShowToast?.(
+          'Impor JSON Berhasil',
+          `${newRecords.length} rekam absensi baru ditambahkan (total ${combined.length} data).`,
+          'success'
+        );
       } catch (err: any) {
-        alert('Gagal mengimpor file JSON: ' + (err?.message || 'Format tidak valid'));
+        onShowToast?.('Gagal Impor JSON', err?.message || 'Format file JSON tidak valid.', 'error');
       }
     };
     reader.readAsText(file);
@@ -1933,11 +2257,75 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={handleBulkMarkUnscannedAsAlpa}
+                  onClick={() => handleBulkMarkUnscannedAsAlpa()}
                   className="bg-amber-600 hover:bg-amber-500 text-white font-bold px-3 py-2 rounded-lg text-xs shadow transition-all flex items-center justify-center gap-1.5"
                   title="Tandai sisa murid yang belum scan sebagai Alpa"
                 >
                   <UserX className="w-3.5 h-3.5" /> Tutup Sesi (Alpa)
+                </button>
+              </div>
+            </div>
+
+            {/* Session Governance Bar: Auto-Terlambat Cutoff, Finalisasi/Kunci Sesi & Integrasi Pelanggaran */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoLateEnabled}
+                    onChange={(e) => setAutoLateEnabled(e.target.checked)}
+                    className="rounded accent-amber-600"
+                  />
+                  <span>Auto-Telat setelah:</span>
+                </label>
+                <input
+                  type="time"
+                  value={sessionCutoffTime}
+                  onChange={(e) => setSessionCutoffTime(e.target.value)}
+                  disabled={!autoLateEnabled}
+                  className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 font-mono font-bold text-slate-800 disabled:opacity-50"
+                  title="Scan setelah jam ini pada hari ini otomatis ditandai Terlambat"
+                />
+                {activeSessionLock && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 font-bold text-[11px]">
+                    <Lock className="w-3.5 h-3.5 text-amber-600" />
+                    Difinalisasi oleh {activeSessionLock.lockedBy} ({activeSessionLock.lockedAt})
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {onSaveViolation && stats.alpa > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleEscalateAlpaToViolations()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow transition-all active:scale-95"
+                    title="Otomatis buat laporan pelanggaran untuk siswa yang Alpa pada sesi ini (anti-duplikat)"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>Catat Pelanggaran Alpa ({stats.alpa})</span>
+                  </button>
+                )}
+                {onNavigateTab && stats.alpa > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('violations')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs border border-slate-200 transition-all"
+                  >
+                    <span>Buka Pelanggaran →</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleToggleSessionLock}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs border transition-all active:scale-95 ${
+                    activeSessionLock
+                      ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300'
+                      : 'bg-slate-900 hover:bg-slate-800 text-white border-slate-900'
+                  }`}
+                >
+                  {activeSessionLock ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                  <span>{activeSessionLock ? 'Buka Kunci Sesi' : 'Finalisasi / Kunci Sesi'}</span>
                 </button>
               </div>
             </div>
@@ -2030,7 +2418,7 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
 
                 <button
                   type="button"
-                  onClick={handleBulkMarkUnscannedAsAlpa}
+                  onClick={() => handleBulkMarkUnscannedAsAlpa()}
                   className="bg-amber-600 hover:bg-amber-500 text-white font-bold px-3 py-2 rounded-xl text-xs shadow transition-all flex items-center gap-1.5 active:scale-95"
                   title="Tandai sisa murid yang belum scan sebagai Alpa"
                 >
@@ -2040,41 +2428,46 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
             </div>
 
             {/* Live KPI Metric Cards for selected prayer / meal / activity */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 pt-3 border-t border-slate-100">
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-center shadow-sm">
-                <span className="text-xs text-slate-600 font-bold uppercase tracking-wider block">Total Murid</span>
-                <span className="text-2xl md:text-3xl font-black text-slate-900 mt-1 block">{stats.total}</span>
-                <span className="text-[11px] text-slate-400 font-medium mt-0.5 block">Terdaftar</span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 pt-3 border-t border-slate-100">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center shadow-sm">
+                <span className="text-[11px] text-slate-600 font-bold uppercase tracking-wider block">Total Murid</span>
+                <span className="text-2xl font-black text-slate-900 mt-1 block">{stats.total}</span>
+                <span className="text-[10px] text-slate-400 font-medium mt-0.5 block">Terdaftar</span>
               </div>
-              <div className="bg-emerald-50/90 border border-emerald-200 rounded-xl p-3.5 text-center shadow-sm">
-                <span className="text-xs text-emerald-800 font-bold uppercase tracking-wider block">Total Hadir</span>
-                <span className="text-2xl md:text-3xl font-black text-emerald-700 mt-1 block">{stats.hadir}</span>
-                <span className="text-[11px] text-emerald-600 font-medium mt-0.5 block">Tepat Waktu</span>
+              <div className="bg-emerald-50/90 border border-emerald-200 rounded-xl p-3 text-center shadow-sm">
+                <span className="text-[11px] text-emerald-800 font-bold uppercase tracking-wider block">Total Hadir</span>
+                <span className="text-2xl font-black text-emerald-700 mt-1 block">{stats.hadir}</span>
+                <span className="text-[10px] text-emerald-600 font-medium mt-0.5 block">Tepat Waktu</span>
               </div>
-              <div className="bg-amber-50/90 border border-amber-200 rounded-xl p-3.5 text-center shadow-sm">
-                <span className="text-xs text-amber-800 font-bold uppercase tracking-wider block">Terlambat</span>
-                <span className="text-2xl md:text-3xl font-black text-amber-700 mt-1 block">{stats.terlambat}</span>
-                <span className="text-[11px] text-amber-600 font-medium mt-0.5 block">Susulan</span>
+              <div className="bg-amber-50/90 border border-amber-200 rounded-xl p-3 text-center shadow-sm">
+                <span className="text-[11px] text-amber-800 font-bold uppercase tracking-wider block">Terlambat</span>
+                <span className="text-2xl font-black text-amber-700 mt-1 block">{stats.terlambat}</span>
+                <span className="text-[10px] text-amber-600 font-medium mt-0.5 block">Susulan</span>
               </div>
-              <div className="bg-purple-50/90 border border-purple-200 rounded-xl p-3.5 text-center shadow-sm">
-                <span className="text-xs text-purple-800 font-bold uppercase tracking-wider block">Izin Pulang</span>
-                <span className="text-2xl md:text-3xl font-black text-purple-700 mt-1 block">{stats.izinPulang}</span>
-                <span className="text-[11px] text-purple-600 font-medium mt-0.5 block">Di Luar Asrama</span>
+              <div className="bg-pink-50/90 border border-pink-200 rounded-xl p-3 text-center shadow-sm">
+                <span className="text-[11px] text-pink-800 font-bold uppercase tracking-wider block">Udzur / Haid</span>
+                <span className="text-2xl font-black text-pink-700 mt-1 block">{stats.udzurHaid}</span>
+                <span className="text-[10px] text-pink-600 font-medium mt-0.5 block">Otomatis Haid</span>
               </div>
-              <div className="bg-teal-50/90 border border-teal-200 rounded-xl p-3.5 text-center shadow-sm">
-                <span className="text-xs text-teal-800 font-bold uppercase tracking-wider block">Izin Sakit</span>
-                <span className="text-2xl md:text-3xl font-black text-teal-700 mt-1 block">{stats.izinSakit}</span>
-                <span className="text-[11px] text-teal-600 font-medium mt-0.5 block">UKS / Rawat</span>
+              <div className="bg-purple-50/90 border border-purple-200 rounded-xl p-3 text-center shadow-sm">
+                <span className="text-[11px] text-purple-800 font-bold uppercase tracking-wider block">Izin Pulang</span>
+                <span className="text-2xl font-black text-purple-700 mt-1 block">{stats.izinPulang}</span>
+                <span className="text-[10px] text-purple-600 font-medium mt-0.5 block">Di Luar Asrama</span>
               </div>
-              <div className="bg-rose-50/90 border border-rose-200 rounded-xl p-3.5 text-center shadow-sm">
-                <span className="text-xs text-rose-800 font-bold uppercase tracking-wider block">Alpa</span>
-                <span className="text-2xl md:text-3xl font-black text-rose-700 mt-1 block">{stats.alpa}</span>
-                <span className="text-[11px] text-rose-600 font-medium mt-0.5 block">Tanpa Izin</span>
+              <div className="bg-teal-50/90 border border-teal-200 rounded-xl p-3 text-center shadow-sm">
+                <span className="text-[11px] text-teal-800 font-bold uppercase tracking-wider block">Izin Sakit</span>
+                <span className="text-2xl font-black text-teal-700 mt-1 block">{stats.izinSakit}</span>
+                <span className="text-[10px] text-teal-600 font-medium mt-0.5 block">UKS / Rawat</span>
               </div>
-              <div className="bg-indigo-50/80 border border-indigo-200 rounded-xl p-3.5 text-center shadow-sm col-span-2 sm:col-span-1">
-                <span className="text-xs text-indigo-800 font-bold uppercase tracking-wider block">Belum Scan</span>
-                <span className="text-2xl md:text-3xl font-black text-indigo-700 mt-1 block">{stats.belumScan}</span>
-                <span className="text-[11px] text-indigo-500 font-medium mt-0.5 block">Menunggu</span>
+              <div className="bg-rose-50/90 border border-rose-200 rounded-xl p-3 text-center shadow-sm">
+                <span className="text-[11px] text-rose-800 font-bold uppercase tracking-wider block">Alpa</span>
+                <span className="text-2xl font-black text-rose-700 mt-1 block">{stats.alpa}</span>
+                <span className="text-[10px] text-rose-600 font-medium mt-0.5 block">Tanpa Izin</span>
+              </div>
+              <div className="bg-indigo-50/80 border border-indigo-200 rounded-xl p-3 text-center shadow-sm">
+                <span className="text-[11px] text-indigo-800 font-bold uppercase tracking-wider block">Belum Scan</span>
+                <span className="text-2xl font-black text-indigo-700 mt-1 block">{stats.belumScan}</span>
+                <span className="text-[10px] text-indigo-500 font-medium mt-0.5 block">Menunggu</span>
               </div>
             </div>
           </div>
@@ -2421,7 +2814,7 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
                               : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
-                          Terdata ({todaySessionRecords.length})
+                          Terdata ({uniqueSessionRecords.length})
                         </button>
                       </div>
 
@@ -2536,8 +2929,8 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
                 {/* Live Feed List */}
                 <div className="max-h-[400px] overflow-y-auto space-y-2 pr-1">
                   {liveLogViewMode === 'scanned' ? (
-                    /* MODE 1: SCANNED / RECORDED ONLY */
-                    todaySessionRecords.filter((rec) =>
+                    /* MODE 1: SCANNED / RECORDED ONLY (DEDUPLICATED) */
+                    uniqueSessionRecords.filter((rec) =>
                       rec.studentName.toLowerCase().includes(liveLogSearch.toLowerCase()) ||
                       rec.studentId.toLowerCase().includes(liveLogSearch.toLowerCase())
                     ).length === 0 ? (
@@ -2549,7 +2942,7 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
                         </p>
                       </div>
                     ) : (
-                      todaySessionRecords
+                      uniqueSessionRecords
                         .filter((rec) =>
                           rec.studentName.toLowerCase().includes(liveLogSearch.toLowerCase()) ||
                           rec.studentId.toLowerCase().includes(liveLogSearch.toLowerCase())
@@ -2608,10 +3001,21 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
                               >
                                 <option value="Hadir">✓ Hadir</option>
                                 <option value="Terlambat">⏱ Terlambat</option>
+                                <option value="Udzur Syar'i / Haid">🌸 Udzur / Haid</option>
                                 <option value="Izin Sakit">🤒 Izin Sakit</option>
                                 <option value="Izin Pulang">🏖 Izin Pulang</option>
-                                <option value="Alpa / Tanpa Keterangan">❌ Alpa / Abse</option>
+                                <option value="Alpa / Tanpa Keterangan">❌ Alpa / Absen</option>
                               </select>
+                              {onSaveViolation && rec.status === 'Alpa / Tanpa Keterangan' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleEscalateAlpaToViolations(rec)}
+                                  className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold"
+                                  title="Catat siswa Alpa ini ke Pelanggaran"
+                                >
+                                  + Pelanggaran
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))
@@ -2785,6 +3189,18 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
                               >
                                 🏖 Pulang
                               </button>
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateStudentStatus(s.id, s.name, s.class, s.dorm, 'Udzur Syar\'i / Haid')}
+                                className={`px-1.5 py-1 rounded-lg text-[10px] font-bold transition-all ${
+                                  currentStatus === 'Udzur Syar\'i / Haid'
+                                    ? 'bg-pink-600 text-white shadow-xs'
+                                    : 'bg-pink-50 hover:bg-pink-100 text-pink-800 border border-pink-200'
+                                }`}
+                                title="Udzur Syar'i / Haid"
+                              >
+                                🌸 Haid
+                              </button>
                             </div>
                           </div>
                         );
@@ -2891,6 +3307,13 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
                           >
                             Set Pulang
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => handleBatchSetStatus('Udzur Syar\'i / Haid')}
+                            className="bg-pink-600 hover:bg-pink-500 text-white font-bold px-2.5 py-1 rounded-lg text-xs"
+                          >
+                            Set Udzur/Haid
+                          </button>
                         </div>
                       )}
                     </div>
@@ -2970,6 +3393,7 @@ export const PrayerAttendanceTab: React.FC<PrayerAttendanceTabProps> = ({
                         <option value="Terlambat">Terlambat</option>
                         <option value="Izin Sakit">Izin Sakit</option>
                         <option value="Izin Pulang">Izin Pulang</option>
+                        <option value="Udzur Syar'i / Haid">Udzur Syar'i / Haid</option>
                         <option value="Alpa / Tanpa Keterangan">Alpa</option>
                       </select>
                     </div>

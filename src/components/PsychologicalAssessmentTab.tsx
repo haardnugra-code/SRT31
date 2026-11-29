@@ -32,12 +32,15 @@ import {
   AssessmentResult,
   PsychologicalTestType,
   PsychologicalClinicalStatus,
-  AppConfig
+  AppConfig,
+  CustomPrintSignatoryConfig
 } from '../types';
 import {
- PSYCHOLOGICAL_TESTS } from '../services/psychologicalBattery';
+  PSYCHOLOGICAL_TESTS } from '../services/psychologicalBattery';
 import {
- generatePsychologicalReportPDF } from '../services/psychologicalPdfGenerator';
+  generatePsychologicalReportPDF,
+  generateManualAssessmentResultPDF
+} from '../services/psychologicalPdfGenerator';
 import {
  formatDateIndonesian } from '../utils/dateFormatter';
 import {
@@ -150,13 +153,71 @@ export const PsychologicalAssessmentTab: React.FC<PsychologicalAssessmentTabProp
     return Array.from(set);
   }, [students]);
 
+  // Custom Print & Signatory State for Assessment Reports
+  const [cpSignatureMode, setCpSignatureMode] = useState<'single' | 'dual' | 'triple'>('dual');
+  const [cpCity, setCpCity] = useState(config.printCity || 'Palembang');
+  const [cpPrintDate, setCpPrintDate] = useState('');
+  const [cpKopKiri, setCpKopKiri] = useState(config.kopKiri || 'KEMENTERIAN SOSIAL REPUBLIK INDONESIA\nDIREKTORAT JENDERAL REHABILITASI SOSIAL');
+  const [cpKopKanan, setCpKopKanan] = useState(config.kopKanan || 'SEKOLAH RAKYAT TERINTEGRASI 31 PALEMBANG\nASRAMA TERPADU SENTRA BUDI PERKASA');
+  const [cpCustomTitle, setCpCustomTitle] = useState('');
+  const [cpCustomSubtitle, setCpCustomSubtitle] = useState('');
+  const [cpCustomNote, setCpCustomNote] = useState('');
+
+  const [cpRightTitle, setCpRightTitle] = useState(config.kepalaSekolahTitle || 'Kepala Sekolah Rakyat Terintegrasi 31');
+  const [cpRightName, setCpRightName] = useState(config.kepalaSekolah || 'Drs. H. Iskandar Muda, M.Pd');
+  const [cpRightNip, setCpRightNip] = useState(config.kepalaSekolahNip || '19680910 199403 1 004');
+
+  const [cpLeftLabel, setCpLeftLabel] = useState('Mengetahui / Pemeriksa,');
+  const [cpLeftTitle, setCpLeftTitle] = useState(config.waliAsramaTitle || 'Wali Asrama / Konselor BK');
+  const [cpLeftName, setCpLeftName] = useState(config.bkCounselorName || config.waliAsrama || 'Hisnul Hashin, SE');
+  const [cpLeftNip, setCpLeftNip] = useState(config.bkCounselorNip || config.waliAsramaNip || '19850412 201001 1 009');
+
+  const [cpCenterLabel, setCpCenterLabel] = useState('Mengesahkan,');
+  const [cpCenterTitle, setCpCenterTitle] = useState('Kepala Sentra Budi Perkasa Palembang');
+  const [cpCenterName, setCpCenterName] = useState(config.kepalaSekolah || 'Drs. H. Iskandar Muda, M.Pd');
+  const [cpCenterNip, setCpCenterNip] = useState(config.kepalaSekolahNip || '19680910 199403 1 004');
+
+  const buildCustomPrintConfig = (assessorFallback?: string, defaultDate?: string): CustomPrintSignatoryConfig => ({
+    signatureMode: cpSignatureMode,
+    city: cpCity || config.printCity || 'Palembang',
+    printDate: cpPrintDate || defaultDate,
+    kopKiri: cpKopKiri,
+    kopKanan: cpKopKanan,
+    customTitle: cpCustomTitle.trim() || undefined,
+    customSubtitle: cpCustomSubtitle.trim() || undefined,
+    customNote: cpCustomNote.trim() || undefined,
+    rightSignerTitle: cpRightTitle,
+    rightSignerName: cpRightName || config.kepalaSekolah,
+    rightSignerNip: cpRightNip,
+    leftSignerLabel: cpLeftLabel,
+    leftSignerTitle: cpLeftTitle,
+    leftSignerName: cpLeftName.trim() || assessorFallback || config.waliAsrama,
+    leftSignerNip: cpLeftNip,
+    centerSignerLabel: cpCenterLabel,
+    centerSignerTitle: cpCenterTitle,
+    centerSignerName: cpCenterName,
+    centerSignerNip: cpCenterNip,
+  });
+
   const handlePrintPDF = async (assessment: PsychologicalAssessment) => {
     try {
-      await generatePsychologicalReportPDF(assessment, config);
-      onShowToast('PDF Berhasil Diunduh', `Laporan psikologi ananda ${assessment.studentName} berhasil dibuat.`, 'success');
+      const printCfg = buildCustomPrintConfig(assessment.assessorName, assessment.date);
+      await generatePsychologicalReportPDF(assessment, config, printCfg);
+      onShowToast('PDF Kustom Berhasil Diunduh', `Laporan psikologi ananda ${assessment.studentName} berhasil dicetak.`, 'success');
     } catch (err) {
       console.error(err);
       onShowToast('Gagal Membuat PDF', 'Terjadi kendala teknis saat menyusun file laporan.', 'error');
+    }
+  };
+
+  const handlePrintManualAssessmentPDF = async (item: AssessmentResult) => {
+    try {
+      const printCfg = buildCustomPrintConfig(item.assessor, item.date);
+      await generateManualAssessmentResultPDF(item, config, printCfg);
+      onShowToast('PDF Assessment Berhasil Diunduh', `Laporan hasil assessment ${item.studentName} berhasil dicetak.`, 'success');
+    } catch (err) {
+      console.error(err);
+      onShowToast('Gagal Membuat PDF', 'Terjadi kendala teknis saat mencetak hasil assessment.', 'error');
     }
   };
 
@@ -244,7 +305,261 @@ export const PsychologicalAssessmentTab: React.FC<PsychologicalAssessmentTabProp
         </div>
       </div>
 
-      
+      {/* INLINE PANEL: OPSI KUSTOM CETAK PDF & PENANDATANGAN LAPORAN ASESMEN */}
+      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
+              <Printer className="w-4 h-4 text-red-600" />
+              <span>Pengaturan Kustom Cetak PDF & Penandatangan (Berlaku untuk Rapor Psikologi & Hasil Assessment Manual)</span>
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Kustomisasi Kop Surat, Judul Laporan, Kota/Tanggal Cetak, Catatan Kaki, serta Pejabat Penandatangan (1, 2, atau 3 Penandatangan).
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
+            {(
+              [
+                { id: 'single', label: '1 TTD (Kanan)' },
+                { id: 'dual', label: '2 TTD (Kiri & Kanan)' },
+                { id: 'triple', label: '3 TTD (+Mengesahkan)' },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setCpSignatureMode(m.id)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                  cpSignatureMode === m.id
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              Kop Surat Baris Atas (Instansi Induk)
+            </label>
+            <textarea
+              rows={2}
+              value={cpKopKiri}
+              onChange={(e) => setCpKopKiri(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 text-xs font-medium"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              Kop Surat Baris Bawah (Nama Sekolah / Asrama)
+            </label>
+            <textarea
+              rows={2}
+              value={cpKopKanan}
+              onChange={(e) => setCpKopKanan(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 text-xs font-medium"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              Judul Laporan Kustom (Opsional)
+            </label>
+            <input
+              type="text"
+              value={cpCustomTitle}
+              onChange={(e) => setCpCustomTitle(e.target.value)}
+              placeholder="Kosongkan untuk judul standar..."
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              Sub-Judul / Instrumen Kustom (Opsional)
+            </label>
+            <input
+              type="text"
+              value={cpCustomSubtitle}
+              onChange={(e) => setCpCustomSubtitle(e.target.value)}
+              placeholder="Kosongkan untuk subjudul standar..."
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              Kota Penandatanganan
+            </label>
+            <input
+              type="text"
+              value={cpCity}
+              onChange={(e) => setCpCity(e.target.value)}
+              placeholder="Palembang"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 text-xs font-semibold"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              Tanggal Cetak TTD (Opsional)
+            </label>
+            <input
+              type="date"
+              value={cpPrintDate}
+              onChange={(e) => setCpPrintDate(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 text-xs"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {/* Right Signer */}
+          <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 inline-block">
+              Penandatangan Kanan (Kepala Sekolah / Pimpinan)
+            </span>
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500">Jabatan Penandatangan Kanan</label>
+              <input
+                type="text"
+                value={cpRightTitle}
+                onChange={(e) => setCpRightTitle(e.target.value)}
+                className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500">Nama Lengkap & Gelar</label>
+              <input
+                type="text"
+                value={cpRightName}
+                onChange={(e) => setCpRightName(e.target.value)}
+                className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500">NIP / NRP</label>
+              <input
+                type="text"
+                value={cpRightNip}
+                onChange={(e) => setCpRightNip(e.target.value)}
+                className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs"
+              />
+            </div>
+          </div>
+
+          {/* Left Signer */}
+          {(cpSignatureMode === 'dual' || cpSignatureMode === 'triple') && (
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200 inline-block">
+                Penandatangan Kiri (Konselor BK / Wali Asrama / Pemeriksa)
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500">Label Atas</label>
+                  <input
+                    type="text"
+                    value={cpLeftLabel}
+                    onChange={(e) => setCpLeftLabel(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500">Jabatan Kiri</label>
+                  <input
+                    type="text"
+                    value={cpLeftTitle}
+                    onChange={(e) => setCpLeftTitle(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500">Nama Lengkap Pemeriksa / Wali Asrama</label>
+                <input
+                  type="text"
+                  value={cpLeftName}
+                  onChange={(e) => setCpLeftName(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500">NIP Pemeriksa / Wali Asrama</label>
+                <input
+                  type="text"
+                  value={cpLeftNip}
+                  onChange={(e) => setCpLeftNip(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Center Signer */}
+          {cpSignatureMode === 'triple' && (
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200 inline-block">
+                Penandatangan Tengah / Bawah (Mengesahkan)
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500">Label Pengesahan</label>
+                  <input
+                    type="text"
+                    value={cpCenterLabel}
+                    onChange={(e) => setCpCenterLabel(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500">Jabatan Pengesah</label>
+                  <input
+                    type="text"
+                    value={cpCenterTitle}
+                    onChange={(e) => setCpCenterTitle(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500">Nama Pejabat Pengesah</label>
+                <input
+                  type="text"
+                  value={cpCenterName}
+                  onChange={(e) => setCpCenterName(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500">NIP Pejabat Pengesah</label>
+                <input
+                  type="text"
+                  value={cpCenterNip}
+                  onChange={(e) => setCpCenterNip(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+            Catatan Tambahan / Rekomendasi Kustom di Bawah Laporan PDF (Opsional)
+          </label>
+          <input
+            type="text"
+            value={cpCustomNote}
+            onChange={(e) => setCpCustomNote(e.target.value)}
+            placeholder="Contoh: Hasil asesmen ini bersifat rahasia dan digunakan untuk pembinaan internal Sekolah Rakyat..."
+            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 text-xs"
+          />
+        </div>
+      </div>
+
       {activeSubTab === 'psychology' && (
         <>
           {/* Metrics Row */}
@@ -787,6 +1102,15 @@ export const PsychologicalAssessmentTab: React.FC<PsychologicalAssessmentTabProp
                         <td className="px-4 py-3 text-slate-600">{a.assessor || '-'}</td>
                         <td className="px-4 py-3 text-center">
                           <div className="flex justify-center items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handlePrintManualAssessmentPDF(a)}
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                              title="Cetak PDF Hasil Assessment Kustom"
+                            >
+                              <Printer className="w-3.5 h-3.5 text-amber-400" />
+                              <span>Cetak PDF</span>
+                            </button>
                             <button
                               onClick={() => {
                                 setAssessmentResultToEdit(a);

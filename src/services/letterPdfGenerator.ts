@@ -149,8 +149,8 @@ export async function generateOfficialLetterPDF(
     }
 
     // Header Text
-    const instansiLines = (config.kopKiri || 'KEMENTERIAN SOSIAL REPUBLIK INDONESIA\nBADAN PENDIDIKAN PENELITIAN DAN PENYULUHAN SOSIAL\nSEKOLAH RAKYAT 31 PALEMBANG').split('\n');
-    const alamatLines = (config.kopKanan || 'Kompleks Balai Budi Perkasa, Jl. Sosial Km. 5, Palembang, Sumatera Selatan\nPos-el: sekolahrakyat31@kemensos.go.id | Asrama Mandiri Terpadu').split('\n');
+    const instansiLines = (letter.customKopKiri || config.kopKiri || 'KEMENTERIAN SOSIAL REPUBLIK INDONESIA\nBADAN PENDIDIKAN PENELITIAN DAN PENYULUHAN SOSIAL\nSEKOLAH RAKYAT 31 PALEMBANG').split('\n');
+    const alamatLines = (letter.customKopKanan || config.kopKanan || 'Kompleks Balai Budi Perkasa, Jl. Sosial Km. 5, Palembang, Sumatera Selatan\nPos-el: sekolahrakyat31@kemensos.go.id | Asrama Mandiri Terpadu').split('\n');
     
     let textY = 14;
 
@@ -196,7 +196,7 @@ export async function generateOfficialLetterPDF(
 
   // Date on the top right
   const formattedDate = letter.letterDate ? formatDateIndonesian(letter.letterDate) : formatDateIndonesian(new Date().toISOString().split('T')[0]);
-  const dateStr = `${letter.letterCity || 'Palembang'}, ${formattedDate}`;
+  const dateStr = letter.signPlaceAndDate || `${letter.letterCity || config.printCity || 'Palembang'}, ${formattedDate}`;
 
   // Letter Meta (Nomor, Lampiran, Hal) vs Date
   doc.setFont('times', 'normal');
@@ -252,12 +252,32 @@ export async function generateOfficialLetterPDF(
     }
   };
 
+  // Optional Custom Document Heading for general letters
+  if (
+    letter.customDocumentTitle &&
+    letter.letterType !== 'laporan_kemensos_periodik' &&
+    letter.letterType !== 'berita_acara_insiden_kemensos'
+  ) {
+    doc.setFont('times', 'bold');
+    doc.setFontSize(11);
+    doc.text(letter.customDocumentTitle.toUpperCase(), pageWidth / 2, currentY, { align: 'center' });
+    currentY += 4.5;
+    if (letter.customDocumentSubtitle) {
+      doc.setFont('times', 'normal');
+      doc.setFontSize(9);
+      doc.text(letter.customDocumentSubtitle, pageWidth / 2, currentY, { align: 'center' });
+      currentY += 4.5;
+    }
+    currentY += 2;
+  }
+
   // Intro
   doc.setFont('times', 'normal');
   doc.setFontSize(10);
   const introText = letter.bodyIntro || 'Dengan hormat,';
-  doc.text(introText, marginX, currentY);
-  currentY += 6;
+  const splitIntro = doc.splitTextToSize(introText, contentWidth);
+  doc.text(splitIntro, marginX, currentY);
+  currentY += splitIntro.length * 4.5 + 2;
 
   // --- RENDER BASED ON LETTER TYPE ---
 
@@ -265,11 +285,11 @@ export async function generateOfficialLetterPDF(
     // LAPORAN RESMI KEMENSOS RI & SEKOLAH RAKYAT
     doc.setFont('times', 'bold');
     doc.setFontSize(11.5);
-    doc.text('LAPORAN PERIODIK KEASRAMAAN & PEMBINAAN PESERTA DIDIK', pageWidth / 2, currentY, { align: 'center' });
+    doc.text(letter.customDocumentTitle || 'LAPORAN PERIODIK KEASRAMAAN & PEMBINAAN PESERTA DIDIK', pageWidth / 2, currentY, { align: 'center' });
     currentY += 4.5;
     doc.setFontSize(9.5);
     doc.setFont('times', 'normal');
-    doc.text('Standar Pelaporan Resmi Kementerian Sosial RI & Sekolah Rakyat 31 Palembang', pageWidth / 2, currentY, { align: 'center' });
+    doc.text(letter.customDocumentSubtitle || 'Standar Pelaporan Resmi Kementerian Sosial RI & Sekolah Rakyat 31 Palembang', pageWidth / 2, currentY, { align: 'center' });
     currentY += 4;
     doc.setFont('times', 'italic');
     doc.setFontSize(8.5);
@@ -379,11 +399,11 @@ export async function generateOfficialLetterPDF(
     // BERITA ACARA KEJADIAN KHUSUS KEMENSOS RI
     doc.setFont('times', 'bold');
     doc.setFontSize(11.5);
-    doc.text('BERITA ACARA PENANGANAN INSIDEN / KASUS KHUSUS KEASRAMAAN', pageWidth / 2, currentY, { align: 'center' });
+    doc.text(letter.customDocumentTitle || 'BERITA ACARA PENANGANAN INSIDEN / KASUS KHUSUS KEASRAMAAN', pageWidth / 2, currentY, { align: 'center' });
     currentY += 4.5;
     doc.setFontSize(9.5);
     doc.setFont('times', 'normal');
-    doc.text('Standar Operasional Penanganan Kasus Kementerian Sosial RI & Sekolah Rakyat', pageWidth / 2, currentY, { align: 'center' });
+    doc.text(letter.customDocumentSubtitle || 'Standar Operasional Penanganan Kasus Kementerian Sosial RI & Sekolah Rakyat', pageWidth / 2, currentY, { align: 'center' });
     currentY += 4;
     doc.setFont('times', 'italic');
     doc.setFontSize(8.5);
@@ -393,7 +413,7 @@ export async function generateOfficialLetterPDF(
     doc.setFont('times', 'normal');
     doc.setFontSize(9);
     const splitOpen = doc.splitTextToSize(
-      letter.bodyIntro ||
+      letter.bodyMain ||
         `Pada hari ini, ${letter.letterDate ? formatDateIndonesian(letter.letterDate) : 'tanggal berjalan'}, telah dilakukan penanganan dan mediasi terhadap kasus kedisiplinan/insiden keasramaan di Lingkungan Asrama Sekolah Rakyat 31 Palembang (Kemensos RI) dengan rincian berita acara sebagai berikut:`,
       contentWidth
     );
@@ -677,7 +697,7 @@ export async function generateOfficialLetterPDF(
   } else if (letter.letterType === 'kronologi_kasus_psikologi') {
     // 1. DATA SISWA
     doc.setFont('times', 'normal');
-    const openingMsg = 'Sehubungan dengan pendampingan dan pembinaan keasramaan di Sekolah Rakyat 31 Palembang, bersama ini kami sampaikan laporan kronologi kejadian serta analisis psikologis perkembangan peserta didik:';
+    const openingMsg = letter.bodyMain || 'Sehubungan dengan pendampingan dan pembinaan keasramaan di Sekolah Rakyat 31 Palembang, bersama ini kami sampaikan laporan kronologi kejadian serta analisis psikologis perkembangan peserta didik:';
     const splitOpening = doc.splitTextToSize(openingMsg, contentWidth);
     doc.text(splitOpening, marginX, currentY);
     currentY += splitOpening.length * 4.5 + 2;
@@ -814,9 +834,9 @@ export async function generateOfficialLetterPDF(
     // SURAT IZIN TIDAK MASUK KERJA / CUTI STAF
     doc.setFont('times', 'normal');
     doc.setFontSize(10);
-    const openingIzin = doc.splitTextToSize('Saya yang bertanda tangan di bawah ini:', contentWidth);
+    const openingIzin = doc.splitTextToSize(letter.bodyMain || 'Saya yang bertanda tangan di bawah ini:', contentWidth);
     doc.text(openingIzin, marginX, currentY);
-    currentY += 5;
+    currentY += openingIzin.length * 4.5 + 1;
 
     const staffRows = [
       ['Nama Staf / Wali Asuh', `: ${letter.authorName}`],
@@ -867,28 +887,38 @@ export async function generateOfficialLetterPDF(
   currentY += splitClosing.length * 4.5 + 8;
 
   // --- SIGNATURE SECTION ---
-  checkPageBreak(50);
+  checkPageBreak(55);
 
   const colW = contentWidth / 2;
   const sigY = currentY;
 
-  const isDualSignature =
-    letter.letterType === 'berita_acara_presensi' ||
-    letter.letterType === 'berita_acara_insiden_kemensos' ||
-    letter.letterType === 'laporan_kemensos_periodik' ||
-    Boolean(letter.acknowledgementName);
+  const defaultMode: 'single' | 'dual' | 'triple' =
+    letter.letterType === 'laporan_kemensos_periodik' || Boolean(letter.approvalName)
+      ? 'triple'
+      : letter.letterType === 'berita_acara_presensi' ||
+        letter.letterType === 'berita_acara_insiden_kemensos' ||
+        Boolean(letter.acknowledgementName)
+      ? 'dual'
+      : 'single';
 
-  if (isDualSignature) {
-    // Dual Signature: Kiri (Mengetahui Wali Asrama), Kanan (Pembuat Berita Acara / Wali Asuh)
+  const effectiveMode = letter.signatureMode || defaultMode;
+
+  if (effectiveMode === 'dual' || effectiveMode === 'triple') {
+    // Dual / Triple Signature: Kiri (Mengetahui), Kanan (Pembuat / Wali Asuh)
     const leftCenterX = marginX + colW * 0.45;
     const rightCenterX = marginX + colW + colW * 0.55;
 
     doc.setFont('times', 'normal');
     doc.setFontSize(9.5);
-    doc.text('Mengetahui,', leftCenterX, sigY, { align: 'center' });
-    doc.text(letter.acknowledgementTitle || 'Wali Asrama Mandiri,', leftCenterX, sigY + 4, { align: 'center' });
+    const leftTopLabel = letter.acknowledgementLabel !== undefined ? letter.acknowledgementLabel : 'Mengetahui,';
+    if (leftTopLabel) {
+      doc.text(leftTopLabel, leftCenterX, sigY, { align: 'center' });
+    }
+    doc.text(letter.acknowledgementTitle || config.waliAsramaTitle || 'Wali Asrama Mandiri,', leftCenterX, sigY + 4, { align: 'center' });
 
-    doc.text(letter.signatureAuthorLabel || 'Pembuat Laporan / Wali Asuh,', rightCenterX, sigY + 4, { align: 'center' });
+    const rightTopLabel = letter.signatureAuthorLabel || 'Hormat Kami,';
+    doc.text(rightTopLabel, rightCenterX, sigY, { align: 'center' });
+    doc.text(letter.authorRole || 'Pembuat Laporan / Wali Asuh,', rightCenterX, sigY + 4, { align: 'center' });
 
     const sigNameY = sigY + 22;
 
@@ -901,21 +931,31 @@ export async function generateOfficialLetterPDF(
     // NIPs
     doc.setFont('times', 'normal');
     doc.setFontSize(8.5);
-    const ackNip = letter.acknowledgementNip || config.waliAsramaNip || '-';
+    const ackNip = letter.acknowledgementNip !== undefined ? letter.acknowledgementNip : (config.waliAsramaNip || '-');
     if (ackNip && ackNip !== '-') {
-      doc.text(`NIP. ${ackNip}`, leftCenterX, sigNameY + 4, { align: 'center' });
+      doc.text(ackNip.startsWith('NIP') || ackNip.startsWith('ID') ? ackNip : `NIP. ${ackNip}`, leftCenterX, sigNameY + 4, { align: 'center' });
     }
-    if (letter.authorNipOrId) {
-      doc.text(`ID/NIP. ${letter.authorNipOrId}`, rightCenterX, sigNameY + 4, { align: 'center' });
+    if (letter.authorNipOrId && letter.authorNipOrId !== '-') {
+      doc.text(
+        letter.authorNipOrId.startsWith('NIP') || letter.authorNipOrId.startsWith('ID')
+          ? letter.authorNipOrId
+          : `ID/NIP. ${letter.authorNipOrId}`,
+        rightCenterX,
+        sigNameY + 4,
+        { align: 'center' }
+      );
     }
 
-    // Kemensos Approval by Kepala Sekolah Rakyat
-    if (letter.letterType === 'laporan_kemensos_periodik' || letter.approvalName) {
+    // 3rd Signatory (Bottom Center Approval)
+    if (effectiveMode === 'triple') {
       const appY = sigNameY + 12;
       doc.setFont('times', 'normal');
       doc.setFontSize(9.5);
-      doc.text('Menyetujui / Mengesahkan,', pageWidth / 2, appY, { align: 'center' });
-      doc.text(letter.approvalTitle || 'Kepala Sekolah Rakyat 31 (Kemensos RI),', pageWidth / 2, appY + 4, { align: 'center' });
+      const centerTopLabel = letter.approvalLabel !== undefined ? letter.approvalLabel : 'Menyetujui / Mengesahkan,';
+      if (centerTopLabel) {
+        doc.text(centerTopLabel, pageWidth / 2, appY, { align: 'center' });
+      }
+      doc.text(letter.approvalTitle || config.kepalaSekolahTitle || 'Kepala Sekolah Rakyat 31 (Kemensos RI),', pageWidth / 2, appY + 4, { align: 'center' });
 
       const appNameY = appY + 22;
       doc.setFont('times', 'bold');
@@ -924,9 +964,9 @@ export async function generateOfficialLetterPDF(
 
       doc.setFont('times', 'normal');
       doc.setFontSize(8.5);
-      const appNip = letter.approvalNip || config.kepalaSekolahNip || '-';
+      const appNip = letter.approvalNip !== undefined ? letter.approvalNip : (config.kepalaSekolahNip || '-');
       if (appNip && appNip !== '-') {
-        doc.text(`NIP. ${appNip}`, pageWidth / 2, appNameY + 4, { align: 'center' });
+        doc.text(appNip.startsWith('NIP') || appNip.startsWith('ID') ? appNip : `NIP. ${appNip}`, pageWidth / 2, appNameY + 4, { align: 'center' });
       }
     }
   } else {
@@ -935,7 +975,9 @@ export async function generateOfficialLetterPDF(
 
     doc.setFont('times', 'normal');
     doc.setFontSize(9.5);
-    doc.text(letter.signatureAuthorLabel || 'Wali Asuh / Pemohon,', sigCenterX, sigY, { align: 'center' });
+    const rightTopLabel = letter.signatureAuthorLabel || 'Hormat Saya,';
+    doc.text(rightTopLabel, sigCenterX, sigY, { align: 'center' });
+    doc.text(letter.authorRole || 'Wali Asuh / Pemohon,', sigCenterX, sigY + 4, { align: 'center' });
 
     const sigNameY = sigY + 22;
 
@@ -946,8 +988,15 @@ export async function generateOfficialLetterPDF(
     // NIP under names
     doc.setFont('times', 'normal');
     doc.setFontSize(8.5);
-    if (letter.authorNipOrId) {
-      doc.text(`ID/NIP. ${letter.authorNipOrId}`, sigCenterX, sigNameY + 4, { align: 'center' });
+    if (letter.authorNipOrId && letter.authorNipOrId !== '-') {
+      doc.text(
+        letter.authorNipOrId.startsWith('NIP') || letter.authorNipOrId.startsWith('ID')
+          ? letter.authorNipOrId
+          : `ID/NIP. ${letter.authorNipOrId}`,
+        sigCenterX,
+        sigNameY + 4,
+        { align: 'center' }
+      );
     }
   }
 
@@ -959,7 +1008,7 @@ export async function generateOfficialLetterPDF(
     doc.setFont('times', 'italic');
     doc.setFontSize(7.5);
     doc.setTextColor(100, 100, 100);
-    doc.text('Dokumen resmi Sekolah Rakyat 31 Palembang - Kemensos RI. Pindai QR untuk verifikasi.', marginX + 16, pageHeight - 15);
+    doc.text(letter.customFooterNote || 'Dokumen resmi Sekolah Rakyat 31 Palembang - Kemensos RI. Pindai QR untuk verifikasi.', marginX + 16, pageHeight - 15);
   } catch (e) {
     console.warn('QR Code generation skipped', e);
   }

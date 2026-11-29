@@ -1,11 +1,140 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { PsychologicalAssessment, AppConfig } from '../types';
+import { PsychologicalAssessment, AssessmentResult, AppConfig, CustomPrintSignatoryConfig } from '../types';
 import { formatDateIndonesian } from '../utils/dateFormatter';
+
+function renderAssessmentSignatures(
+  doc: jsPDF,
+  startY: number,
+  dateStr: string,
+  config: AppConfig,
+  assessorFallback: string,
+  customPrint?: CustomPrintSignatoryConfig
+): void {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 14;
+
+  const sigMode = customPrint?.signatureMode || 'dual';
+  const neededSpace = sigMode === 'triple' ? 75 : 42;
+
+  let sigY = startY;
+  if (sigY > pageHeight - neededSpace) {
+    doc.addPage();
+    sigY = 20;
+  }
+
+  if (customPrint?.customNote && customPrint.customNote.trim()) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    const noteLines = doc.splitTextToSize(`Catatan Tambahan: ${customPrint.customNote.trim()}`, pageWidth - margin * 2);
+    doc.text(noteLines, margin, sigY);
+    sigY += noteLines.length * 3.8 + 4;
+    if (sigY > pageHeight - neededSpace) {
+      doc.addPage();
+      sigY = 20;
+    }
+  }
+
+  const city = customPrint?.city?.trim() || config.printCity || 'Palembang';
+  const finalDateStr = customPrint?.printDate?.trim() || dateStr;
+
+  const rightLabel = customPrint?.rightSignerLabel ?? `${city}, ${formatDateIndonesian(finalDateStr)}`;
+  const rightTitle =
+    customPrint?.rightSignerTitle ||
+    config.kepalaSekolahTitle ||
+    'Kepala Sekolah Rakyat Terintegrasi 31';
+  const rightName = customPrint?.rightSignerName || config.kepalaSekolah || 'Drs. H. Iskandar Muda, M.Pd';
+  const rightNip =
+    customPrint?.rightSignerNip !== undefined
+      ? customPrint.rightSignerNip
+      : config.kepalaSekolahNip || '-';
+
+  const leftLabel = customPrint?.leftSignerLabel || 'Mengetahui / Pemeriksa,';
+  const leftTitle =
+    customPrint?.leftSignerTitle ||
+    config.waliAsramaTitle ||
+    'Konselor / Guru BK / Wali Asrama';
+  const leftName =
+    customPrint?.leftSignerName ||
+    assessorFallback ||
+    config.bkCounselorName ||
+    config.waliAsrama ||
+    'Hisnul Hashin, SE';
+  const leftNip =
+    customPrint?.leftSignerNip !== undefined
+      ? customPrint.leftSignerNip
+      : config.bkCounselorNip || config.waliAsramaNip || '-';
+
+  doc.setFontSize(8.5);
+  doc.setTextColor(30, 41, 59);
+
+  if (sigMode === 'dual' || sigMode === 'triple') {
+    doc.setFont('helvetica', 'normal');
+    doc.text(leftLabel, margin + 8, sigY);
+    doc.text(leftTitle, margin + 8, sigY + 4.2);
+    doc.setFont('helvetica', 'bold');
+    doc.text(leftName, margin + 8, sigY + 21);
+    doc.setFont('helvetica', 'normal');
+    if (leftNip) {
+      doc.text(leftNip.startsWith('NIP') ? leftNip : `NIP. ${leftNip}`, margin + 8, sigY + 25);
+    }
+  }
+
+  const rightX = pageWidth - margin - 62;
+  doc.setFont('helvetica', 'normal');
+  doc.text(
+    customPrint?.rightSignerLabel
+      ? `${city}, ${formatDateIndonesian(finalDateStr)}`
+      : rightLabel,
+    rightX,
+    sigY
+  );
+  doc.text(rightTitle, rightX, sigY + 4.2);
+  doc.setFont('helvetica', 'bold');
+  doc.text(rightName, rightX, sigY + 21);
+  doc.setFont('helvetica', 'normal');
+  if (rightNip) {
+    doc.text(rightNip.startsWith('NIP') ? rightNip : `NIP. ${rightNip}`, rightX, sigY + 25);
+  }
+
+  if (sigMode === 'triple') {
+    const centerY = sigY + 34;
+    const centerLabel = customPrint?.centerSignerLabel || 'Mengesahkan,';
+    const centerTitle =
+      customPrint?.centerSignerTitle ||
+      'Kepala Sentra / Pejabat Pengesah';
+    const centerName =
+      customPrint?.centerSignerName ||
+      config.kepalaSekolah ||
+      'Pejabat Berwenang';
+    const centerNip =
+      customPrint?.centerSignerNip !== undefined
+        ? customPrint.centerSignerNip
+        : config.kepalaSekolahNip || '';
+
+    doc.setFont('helvetica', 'normal');
+    doc.text(centerLabel, pageWidth / 2, centerY, { align: 'center' });
+    doc.text(centerTitle, pageWidth / 2, centerY + 4.2, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    doc.text(centerName, pageWidth / 2, centerY + 21, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    if (centerNip) {
+      doc.text(
+        centerNip.startsWith('NIP') ? centerNip : `NIP. ${centerNip}`,
+        pageWidth / 2,
+        centerY + 25,
+        { align: 'center' }
+      );
+    }
+  }
+}
 
 export async function generatePsychologicalReportPDF(
   assessment: PsychologicalAssessment,
-  config: AppConfig
+  config: AppConfig,
+  customPrint?: CustomPrintSignatoryConfig
 ): Promise<void> {
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -17,12 +146,15 @@ export async function generatePsychologicalReportPDF(
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 14;
 
-  // Header Letterhead
+  // Header Letterhead (Supports Custom Kop)
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(30, 41, 59);
 
-  const kopLines = config.kopKiri.split('\n');
+  const kopKiriSource = customPrint?.kopKiri?.trim() || config.kopKiri;
+  const kopKananSource = customPrint?.kopKanan?.trim() || config.kopKanan;
+
+  const kopLines = kopKiriSource.split('\n');
   let y = 14;
   kopLines.forEach((line) => {
     doc.text(line.trim(), pageWidth / 2, y, { align: 'center' });
@@ -31,7 +163,7 @@ export async function generatePsychologicalReportPDF(
 
   doc.setFontSize(11);
   doc.setTextColor(220, 38, 38);
-  const kopKananLines = config.kopKanan.split('\n');
+  const kopKananLines = kopKananSource.split('\n');
   kopKananLines.forEach((line) => {
     doc.text(line.trim(), pageWidth / 2, y, { align: 'center' });
     y += 4.5;
@@ -46,21 +178,23 @@ export async function generatePsychologicalReportPDF(
 
   y += 7;
 
-  // Document Title
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  doc.setTextColor(15, 23, 42);
-    doc.text(
+  // Document Title (Supports Custom Title & Subtitle)
+  const defaultTitle =
     assessment.testType === 'mmpi_tni_polri'
       ? 'LAPORAN EVALUASI PSIKOLOGI KLINIS (MMPI) KANDIDAT SELEKSI'
-      : 'LAPORAN HASIL ASESMEN PSIKOLOGI & TUMBUH KEMBANG KEJIWAAN',
-    pageWidth / 2, y, { align: 'center' }
-  );
+      : 'LAPORAN HASIL ASESMEN PSIKOLOGI & TUMBUH KEMBANG KEJIWAAN';
+  const docTitle = customPrint?.customTitle?.trim() || defaultTitle;
+  const docSubtitle = customPrint?.customSubtitle?.trim() || `Instrumen: ${assessment.testTitle}`;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(docTitle, pageWidth / 2, y, { align: 'center' });
   y += 5;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(71, 85, 105);
-  doc.text(`Instrumen: ${assessment.testTitle}`, pageWidth / 2, y, { align: 'center' });
+  doc.text(docSubtitle, pageWidth / 2, y, { align: 'center' });
 
   y += 6;
 
@@ -89,7 +223,7 @@ export async function generatePsychologicalReportPDF(
   doc.setFont('helvetica', 'normal');
   doc.text(`: ${formatDateIndonesian(assessment.date)}`, pageWidth / 2 + 45, y + 6);
   doc.text(`: ${assessment.assessorName}`, pageWidth / 2 + 45, y + 11);
-    doc.text(
+  doc.text(
     `: ${assessment.filledBy === 'student' ? (assessment.testType === 'mmpi_tni_polri' ? 'CAT (Computer Assisted Test) Mandiri' : 'Akses Mandiri Siswa') : 'Didampingi Pengasuh/BK'}`,
     pageWidth / 2 + 45, y + 16
   );
@@ -122,7 +256,7 @@ export async function generatePsychologicalReportPDF(
   doc.text(`KESIMPULAN STATUS KEJIWAAN UMUM: ${assessment.overallStatusLabel.toUpperCase()}`, margin + 4, y + 6);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
-    doc.text(
+  doc.text(
     `Total Skor ${assessment.testType === 'mmpi_tni_polri' ? 'Klinis & Validitas (MMPI)' : 'Kesulitan/Resiliensi'}: ${assessment.totalScore} poin. Tanggal Evaluasi: ${assessment.date}`,
     margin + 4,
     y + 10.5
@@ -193,7 +327,7 @@ export async function generatePsychologicalReportPDF(
   doc.text(insightLines, margin, y);
   y += insightLines.length * 3.8 + 2;
 
-  assessment.psychologicalConsiderations.forEach((item, idx) => {
+  assessment.psychologicalConsiderations.forEach((item) => {
     if (y > pageHeight - 30) {
       doc.addPage();
       y = 15;
@@ -309,33 +443,166 @@ export async function generatePsychologicalReportPDF(
 
   y += 8;
 
-  // Signatures
-  if (y > pageHeight - 35) {
-    doc.addPage();
-    y = 20;
-  }
-
-  const sigY = y;
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(30, 41, 59);
-
-  // Left Signature: Counselor / Assessor
-  doc.text('Mengetahui,', margin + 15, sigY);
-  doc.text('Wali Asrama / Guru BK', margin + 15, sigY + 4);
-  doc.text('( .................................................. )', margin + 15, sigY + 20);
-  doc.text(`NIP/Penugasan: ${config.waliAsramaNip || 'Petugas BK Asrama'}`, margin + 15, sigY + 24);
-
-  // Right Signature: Headmaster
-  const rightX = pageWidth - margin - 55;
-  doc.text(`Palembang, ${formatDateIndonesian(assessment.date)}`, rightX, sigY);
-  doc.text('Kepala Sekolah Rakyat Terintegrasi 31', rightX, sigY + 4);
-  doc.setFont('helvetica', 'bold');
-  doc.text(config.kepalaSekolah, rightX, sigY + 20);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`NIP. ${config.kepalaSekolahNip}`, rightX, sigY + 24);
+  // Render Customizable Signatories
+  renderAssessmentSignatures(
+    doc,
+    y,
+    assessment.date,
+    config,
+    assessment.assessorName,
+    customPrint
+  );
 
   // Download PDF
   const cleanName = assessment.studentName.replace(/[^a-zA-Z0-9]/g, '_');
   doc.save(`Laporan_Psikologi_${cleanName}_${assessment.date}.pdf`);
+}
+
+export async function generateManualAssessmentResultPDF(
+  result: AssessmentResult,
+  config: AppConfig,
+  customPrint?: CustomPrintSignatoryConfig
+): Promise<void> {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4'
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 14;
+
+  // Header Letterhead
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(30, 41, 59);
+
+  const kopKiriSource = customPrint?.kopKiri?.trim() || config.kopKiri;
+  const kopKananSource = customPrint?.kopKanan?.trim() || config.kopKanan;
+
+  let y = 14;
+  kopKiriSource.split('\n').forEach((line) => {
+    doc.text(line.trim(), pageWidth / 2, y, { align: 'center' });
+    y += 4.5;
+  });
+
+  doc.setFontSize(11);
+  doc.setTextColor(220, 38, 38);
+  kopKananSource.split('\n').forEach((line) => {
+    doc.text(line.trim(), pageWidth / 2, y, { align: 'center' });
+    y += 4.5;
+  });
+
+  doc.setDrawColor(30, 41, 59);
+  doc.setLineWidth(0.8);
+  doc.line(margin, y, pageWidth - margin, y);
+  doc.setLineWidth(0.2);
+  doc.line(margin, y + 1, pageWidth - margin, y + 1);
+
+  y += 8;
+
+  const docTitle =
+    customPrint?.customTitle?.trim() ||
+    'LAPORAN HASIL ASSESSMENT & EVALUASI KOMPREHENSIF SISWA';
+  const docSubtitle =
+    customPrint?.customSubtitle?.trim() ||
+    `Kategori: ${result.category} | Jenis Assessment: ${result.assessmentType}`;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(15, 23, 42);
+  doc.text(docTitle, pageWidth / 2, y, { align: 'center' });
+  y += 5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(docSubtitle, pageWidth / 2, y, { align: 'center' });
+  y += 7;
+
+  autoTable(doc, {
+    startY: y,
+    head: [['Atribut Identitas & Parameter Assessment', 'Keterangan / Hasil Evaluasi']],
+    body: [
+      ['Nama Lengkap Siswa', result.studentName],
+      ['Nomor Induk / ID Siswa', result.studentId],
+      ['Tanggal Pelaksanaan Assessment', formatDateIndonesian(result.date)],
+      ['Jenis / Instrumen Assessment', result.assessmentType],
+      ['Kategori Evaluasi', result.category],
+      ['Skor / Predikat Capaian', result.score ? String(result.score) : '-'],
+      ['Asesor / Petugas Pemeriksa', result.assessor || config.waliAsrama || '-'],
+    ],
+    theme: 'grid',
+    headStyles: {
+      fillColor: [30, 41, 59],
+      textColor: [255, 255, 255],
+      fontSize: 8.5,
+      fontStyle: 'bold',
+    },
+    bodyStyles: {
+      fontSize: 8.5,
+      textColor: [30, 41, 59],
+    },
+    columnStyles: {
+      0: { cellWidth: 65, fontStyle: 'bold', fillColor: [248, 250, 252] },
+      1: { cellWidth: 'auto' },
+    },
+    margin: { left: margin, right: margin },
+  });
+
+  y = (doc as any).lastAutoTable.finalY + 8;
+
+  // Strengths & Weaknesses Box
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text('I. KEKUATAN (STRENGTHS), AREA PERKEMBANGAN & CATATAN OBSERVASI', margin, y);
+  y += 4;
+
+  const combinedObservation = [
+    `Kekuatan / Potensi Utama: ${result.strengths || '-'}`,
+    `Area yang Perlu Ditingkatkan: ${result.weaknesses || '-'}`,
+    ...(result.additionalNotes ? [`Catatan Tambahan: ${result.additionalNotes}`] : []),
+  ].join('\n\n');
+
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  const summaryLines = doc.splitTextToSize(combinedObservation, pageWidth - margin * 2 - 8);
+  const summaryBoxH = Math.max(22, summaryLines.length * 4.5 + 8);
+  doc.roundedRect(margin, y, pageWidth - margin * 2, summaryBoxH, 2, 2, 'FD');
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(51, 65, 85);
+  doc.text(summaryLines, margin + 4, y + 6);
+  y += summaryBoxH + 7;
+
+  // Recommendations Box
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text('II. REKOMENDASI & RENCANA TINDAK LANJUT PEMBINAAN', margin, y);
+  y += 4;
+
+  doc.setFillColor(236, 253, 245);
+  doc.setDrawColor(16, 185, 129);
+  const recLines = doc.splitTextToSize(result.recommendations || '-', pageWidth - margin * 2 - 8);
+  const recBoxH = Math.max(18, recLines.length * 4.5 + 8);
+  doc.roundedRect(margin, y, pageWidth - margin * 2, recBoxH, 2, 2, 'FD');
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(6, 95, 70);
+  doc.text(recLines, margin + 4, y + 6);
+  y += recBoxH + 10;
+
+  renderAssessmentSignatures(
+    doc,
+    y,
+    result.date,
+    config,
+    result.assessor || config.waliAsrama,
+    customPrint
+  );
+
+  const cleanName = result.studentName.replace(/[^a-zA-Z0-9]/g, '_');
+  doc.save(`Hasil_Assessment_${cleanName}_${result.date}.pdf`);
 }

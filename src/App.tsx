@@ -20,7 +20,10 @@ import {
   PsychologicalAssessment,
   AssessmentResult,
   OfficialLetter,
-  KemensosLogRecord
+  KemensosLogRecord,
+  StudentDatabaseLog,
+  StudentDbLogAction,
+  UserAccount
 } from './types';
 import {
   loadAppConfig,
@@ -69,14 +72,19 @@ import {
   purgeAllDummyData,
   autoSaveJSONSnapshot,
   pushPendingSyncQueue,
-  clearPendingSyncQueue
+  clearPendingSyncQueue,
+  loadStudentDatabaseLogs,
+  saveStudentDatabaseLogs,
+  clearStudentDatabaseLogs,
+  loadLastStudentDbSaveTime,
+  saveLastStudentDbSaveTime
 } from './services/storage';
 import { reconcileAndSanitizeShadowData, ShadowDataAuditStats } from './utils/dataSanitizer';
 import { verifyDataIntegrity, DataIntegrityReport, PreviousCountsSnapshot } from './utils/integrityVerifier';
-import { Volume2, VolumeX } from 'lucide-react';
 
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { ToastContainer, ToastMessage } from './components/Toast';
 import { ConfirmModal } from './components/ConfirmModal';
 import { LoginModal } from './components/LoginModal';
@@ -103,19 +111,66 @@ import { PsychologicalAssessmentTab } from './components/PsychologicalAssessment
 import { StudentAssessmentPortalModal } from './components/StudentAssessmentPortalModal';
 import { LetterGeneratorTab } from './components/LetterGeneratorTab';
 import { KemensosLoggingTab } from './components/KemensosLoggingTab';
+import { UserAccountsTab } from './components/UserAccountsTab';
+import {
+  loadUserAccountsSync,
+  saveUserAccountsJSONDatabase
+} from './services/userAccounts';
 
 export default function App() {
+  const [userAccounts, setUserAccounts] = useState<UserAccount[]>(loadUserAccountsSync);
+
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
+    const savedId = sessionStorage.getItem('sr_current_user_id');
+    if (!savedId) return null;
+    const accounts = loadUserAccountsSync();
+    return accounts.find((u) => u.id === savedId && u.isActive) || null;
+  });
+
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
-    return sessionStorage.getItem('sr_auth_status') === 'logged_in';
+    const savedId = sessionStorage.getItem('sr_current_user_id');
+    if (!savedId) return false;
+    const accounts = loadUserAccountsSync();
+    return accounts.some((u) => u.id === savedId && u.isActive);
   });
 
   const [userRole, setUserRole] = useState<'admin' | 'guru'>(() => {
+    const savedId = sessionStorage.getItem('sr_current_user_id');
+    if (savedId) {
+      const accounts = loadUserAccountsSync();
+      const found = accounts.find((u) => u.id === savedId && u.isActive);
+      if (found) return found.role;
+    }
     return (sessionStorage.getItem('sr_user_role') as 'admin' | 'guru') || 'admin';
   });
 
   const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [userAccountsSubTab, setUserAccountsSubTab] = useState<'profile' | 'directory'>('profile');
   const [profileStudentId, setProfileStudentId] = useState<string>('');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
+  const [glassTheme, setGlassTheme] = useState<'frost-white' | 'glass-black'>(() => {
+    try {
+      const saved = localStorage.getItem('sr_ui_glass_theme');
+      return saved === 'glass-black' ? 'glass-black' : 'frost-white';
+    } catch {
+      return 'frost-white';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('sr_ui_glass_theme', glassTheme);
+    } catch {
+      // Ignore storage errors
+    }
+    const isDark = glassTheme === 'glass-black';
+    document.documentElement.classList.toggle('dark', isDark);
+    document.documentElement.dataset.glassTheme = glassTheme;
+  }, [glassTheme]);
+
+  const handleToggleGlassTheme = useCallback(() => {
+    setGlassTheme((prev) => (prev === 'glass-black' ? 'frost-white' : 'glass-black'));
+  }, []);
 
   // Entities state
   const [config, setConfig] = useState<AppConfig>(loadAppConfig);
@@ -150,8 +205,82 @@ export default function App() {
   const [psychologicalAssessments, setPsychologicalAssessments] = useState<PsychologicalAssessment[]>(loadPsychologicalAssessments);
   const [assessmentResults, setAssessmentResults] = useState<AssessmentResult[]>(loadAssessmentResults);
   const [kemensosLogRecords, setKemensosLogRecords] = useState<KemensosLogRecord[]>(loadKemensosLogRecords);
+  const [studentDbLogs, setStudentDbLogs] = useState<StudentDatabaseLog[]>(loadStudentDatabaseLogs);
+  const [lastStudentDbSaveAt, setLastStudentDbSaveAt] = useState<string | null>(loadLastStudentDbSaveTime);
   const [isStudentAssessmentModalOpen, setIsStudentAssessmentModalOpen] = useState<boolean>(false);
   const [portalStudentId, setPortalStudentId] = useState<string | undefined>(undefined);
+
+  const appendStudentDbLog = useCallback(
+    (entry: {
+      action: StudentDbLogAction;
+      title: string;
+      details: string;
+      studentCount: number;
+      format?: 'XLSX' | 'CSV' | 'JSON' | 'LOCAL+CLOUD' | 'LOCAL';
+      fileName?: string;
+      status?: 'success' | 'warning' | 'error';
+    }) => {
+      const actor =
+        currentUser?.fullName ||
+        (userRole === 'admin'
+          ? config.waliAsrama || 'Admin Asrama'
+          : 'Guru / Wali Asuh');
+      const newLog: StudentDatabaseLog = {
+        id: `SDBLOG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: new Date().toISOString(),
+        action: entry.action,
+        title: entry.title,
+        details: entry.details,
+        studentCount: entry.studentCount,
+        format: entry.format,
+        fileName: entry.fileName,
+        actor,
+        status: entry.status || 'success'
+      };
+      setStudentDbLogs((prev) => {
+        const next = [newLog, ...prev].slice(0, 200);
+        saveStudentDatabaseLogs(next);
+        return next;
+      });
+    },
+    [currentUser?.fullName, config.waliAsrama, userRole]
+  );
+
+  const handleRecordStudentExportLog = useCallback(
+    (info: {
+      format: 'XLSX' | 'CSV' | 'JSON';
+      fileName: string;
+      count: number;
+      scopeLabel?: string;
+    }) => {
+      const actionMap: Record<'XLSX' | 'CSV' | 'JSON', StudentDbLogAction> = {
+        XLSX: 'export_excel',
+        CSV: 'export_csv',
+        JSON: 'export_json'
+      };
+      const labelMap: Record<'XLSX' | 'CSV' | 'JSON', string> = {
+        XLSX: 'Export Database Siswa (Excel)',
+        CSV: 'Export Database Siswa (CSV)',
+        JSON: 'Export Database Siswa (JSON)'
+      };
+      appendStudentDbLog({
+        action: actionMap[info.format],
+        title: labelMap[info.format],
+        details: `Mengekspor ${info.count} data siswa (${info.scopeLabel || 'Seluruh Database'}) ke format ${info.format}.`,
+        studentCount: info.count,
+        format: info.format,
+        fileName: info.fileName,
+        status: 'success'
+      });
+    },
+    [appendStudentDbLog]
+  );
+
+  const handleClearStudentDbLogs = useCallback(() => {
+    setStudentDbLogs([]);
+    clearStudentDatabaseLogs();
+    autoSaveJSONSnapshot();
+  }, []);
 
   const handleSaveKemensosLogRecord = useCallback((record: KemensosLogRecord, isEdit: boolean) => {
     setKemensosLogRecords((prev) => {
@@ -162,6 +291,7 @@ export default function App() {
         next = [record, ...prev];
       }
       saveKemensosLogRecords(next);
+      autoSaveJSONSnapshot();
       return next;
     });
   }, []);
@@ -170,8 +300,15 @@ export default function App() {
     setKemensosLogRecords((prev) => {
       const next = prev.filter((r) => r.id !== id);
       saveKemensosLogRecords(next);
+      autoSaveJSONSnapshot();
       return next;
     });
+  }, []);
+
+  const handleReplaceAllKemensosLogRecords = useCallback((records: KemensosLogRecord[]) => {
+    setKemensosLogRecords(records);
+    saveKemensosLogRecords(records);
+    autoSaveJSONSnapshot();
   }, []);
 
   const handleSavePsychologicalAssessment = useCallback((assessment: PsychologicalAssessment) => {
@@ -234,9 +371,6 @@ export default function App() {
   // Data Integrity Verification Report State
   const [lastIntegrityReport, setLastIntegrityReport] = useState<DataIntegrityReport | null>(loadLastIntegrityReport);
   const [isIntegrityModalOpen, setIsIntegrityModalOpen] = useState<boolean>(false);
-  
-  // Dashboard BGM State
-  const [isDashboardMuted, setIsDashboardMuted] = useState<boolean>(false);
 
   // Toast State
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -266,24 +400,56 @@ export default function App() {
   const handleLogout = useCallback(() => {
     sessionStorage.removeItem('sr_auth_status');
     sessionStorage.removeItem('sr_user_role');
+    sessionStorage.removeItem('sr_current_user_id');
+    setCurrentUser(null);
     setIsLoggedIn(false);
     showToast('Sign Out Berhasil', 'Anda telah keluar dari sistem.', 'success');
   }, [showToast]);
 
-  const handleLoginSuccess = useCallback((role: 'admin' | 'guru') => {
-    setUserRole(role);
-    setIsLoggedIn(true);
-    if (role === 'guru' && ['students', 'report-card', 'settings'].includes(activeTab)) {
-      setActiveTab('dashboard');
-    }
-    showToast(
-      'Login Berhasil',
-      role === 'guru'
-        ? 'Selamat datang! Anda masuk sebagai Guru / Staf Pengajar.'
-        : 'Selamat datang! Anda masuk sebagai Pengasuh Asrama / Admin.',
-      'success'
-    );
-  }, [activeTab, showToast]);
+  const handleLoginSuccess = useCallback(
+    (user: UserAccount) => {
+      const nowIso = new Date().toISOString();
+      const updatedUser: UserAccount = { ...user, lastLoginAt: nowIso };
+      setUserAccounts((prev) => {
+        const next = prev.map((u) => (u.id === user.id ? updatedUser : u));
+        saveUserAccountsJSONDatabase(next);
+        return next;
+      });
+
+      sessionStorage.setItem('sr_auth_status', 'logged_in');
+      sessionStorage.setItem('sr_user_role', user.role);
+      sessionStorage.setItem('sr_current_user_id', user.id);
+
+      setCurrentUser(updatedUser);
+      setUserRole(user.role);
+      setIsLoggedIn(true);
+
+      if (user.role === 'guru' && ['students', 'report-card', 'settings'].includes(activeTab)) {
+        setActiveTab('dashboard');
+      }
+
+      showToast(
+        'Login Berhasil',
+        `Selamat datang, ${user.fullName} (${user.jobTitle}).`,
+        'success'
+      );
+    },
+    [activeTab, showToast]
+  );
+
+  const handleUpdateUserAccounts = useCallback(
+    (nextUsers: UserAccount[], updatedSelf?: UserAccount) => {
+      setUserAccounts(nextUsers);
+      saveUserAccountsJSONDatabase(nextUsers);
+      autoSaveJSONSnapshot();
+      if (updatedSelf) {
+        setCurrentUser(updatedSelf);
+        setUserRole(updatedSelf.role);
+        sessionStorage.setItem('sr_user_role', updatedSelf.role);
+      }
+    },
+    []
+  );
 
   // Restrict Guru role from accessing prohibited tabs
   useEffect(() => {
@@ -401,13 +567,14 @@ export default function App() {
     menstruation: 'Tracking Menstruasi, Masa Bersuci & Ibadah Asrama Putri',
     students: 'Data Induk Murid Sekolah Rakyat',
     violations: 'Pelanggaran',
-    'special-chronology': 'Kronologi Kejadian & Handover Shift',
+    'special-chronology': 'Laporan Shift & Handover',
     counseling: 'Pendampingan BK & Konseling',
     leaves: 'Surat Izin Keluar & Kepulangan Asrama (Pesiar, Berobat & Pulang)',
     medical: 'Klinik UKS & Rekam Medis Keasramaan',
     'report-card': 'Rapor & Rekapitulasi',
     recap: 'Rapor & Rekapitulasi',
     'kemensos-report': 'Format Pencatatan & Pelaporan Kemensos RI & Sekolah Rakyat',
+    'user-accounts': 'Profil Pengguna & Manajemen 18 Akun (JSON)',
     settings: 'Pengaturan & Kustomisasi Sistem'
   };
 
@@ -511,6 +678,15 @@ export default function App() {
         return updated;
       });
 
+      appendStudentDbLog({
+        action: isEdit ? 'student_edit' : 'student_add',
+        title: isEdit ? `Perbarui Data Siswa: ${cleanedStudent.name}` : `Registrasi Siswa Baru: ${cleanedStudent.name}`,
+        details: `NISN ${cleanedStudent.id} · ${cleanedStudent.class} · ${cleanedStudent.dorm}`,
+        studentCount: isEdit ? students.length : students.length + 1,
+        format: config.googleScriptUrl ? 'LOCAL+CLOUD' : 'LOCAL',
+        status: 'success'
+      });
+
       // Real-time Cloud Push or Offline Queue Fallback
       if (config.googleScriptUrl) {
         fetch(config.googleScriptUrl, {
@@ -543,7 +719,7 @@ export default function App() {
         });
       }
     },
-    [config.googleScriptUrl, recordDataPushSuccess, backupDatabaseToDrive]
+    [students.length, config.googleScriptUrl, recordDataPushSuccess, backupDatabaseToDrive, appendStudentDbLog]
   );
 
   const handleDeleteStudent = useCallback(
@@ -623,6 +799,15 @@ export default function App() {
         return updated;
       });
 
+      appendStudentDbLog({
+        action: 'student_delete',
+        title: `Hapus Data Siswa: ${targetName || trimmedId}`,
+        details: `Menghapus data siswa NISN ${trimmedId} beserta riwayat terkait dari database.`,
+        studentCount: Math.max(0, students.length - 1),
+        format: config.googleScriptUrl ? 'LOCAL+CLOUD' : 'LOCAL',
+        status: 'warning'
+      });
+
       if (config.googleScriptUrl) {
         fetch(config.googleScriptUrl, {
           method: 'POST',
@@ -638,7 +823,157 @@ export default function App() {
         .catch((err) => console.error(err));
       }
     },
-    [students, config.googleScriptUrl, recordDataPushSuccess, backupDatabaseToDrive]
+    [students, config.googleScriptUrl, recordDataPushSuccess, backupDatabaseToDrive, appendStudentDbLog]
+  );
+
+  // 1b. Bulk Import Students from Excel (Replace as New Database or Merge)
+  const handleBulkImportStudents = useCallback(
+    (
+      importedStudents: Student[],
+      mode: 'replace' | 'merge',
+      detectedDorms: string[] = [],
+      meta?: { fileName?: string; isUndo?: boolean }
+    ) => {
+      let finalStudentsList: Student[];
+      if (mode === 'replace') {
+        finalStudentsList = importedStudents;
+      } else {
+        const map = new Map<string, Student>();
+        students.forEach((s) => map.set(String(s.id).trim().toLowerCase(), s));
+        importedStudents.forEach((s) => {
+          const key = String(s.id).trim().toLowerCase();
+          const existing = map.get(key);
+          map.set(key, existing ? { ...existing, ...s } : s);
+        });
+        finalStudentsList = Array.from(map.values());
+      }
+
+      setStudents(finalStudentsList);
+      saveStudents(finalStudentsList);
+      const savedAt = saveLastStudentDbSaveTime();
+      setLastStudentDbSaveAt(savedAt);
+      autoSaveJSONSnapshot();
+
+      // Automatically add any newly discovered dormitories from Excel to config.dormList
+      if (detectedDorms.length > 0) {
+        setConfig((prevConfig) => {
+          const existingLower = new Set((prevConfig.dormList || []).map((d) => d.trim().toLowerCase()));
+          const newDorms = detectedDorms.filter((d) => d.trim() && !existingLower.has(d.trim().toLowerCase()));
+          if (newDorms.length === 0) return prevConfig;
+          const nextConfig: AppConfig = {
+            ...prevConfig,
+            dormList: [...(prevConfig.dormList || []), ...newDorms]
+          };
+          saveAppConfig(nextConfig);
+          return nextConfig;
+        });
+      }
+
+      if (meta?.isUndo) {
+        appendStudentDbLog({
+          action: 'import_undo',
+          title: 'Undo Import Database Siswa',
+          details: `Mengembalikan database ke kondisi sebelum import (${finalStudentsList.length} siswa).`,
+          studentCount: finalStudentsList.length,
+          format: config.googleScriptUrl ? 'LOCAL+CLOUD' : 'LOCAL',
+          fileName: meta.fileName,
+          status: 'warning'
+        });
+      } else {
+        appendStudentDbLog({
+          action: mode === 'replace' ? 'import_replace' : 'import_merge',
+          title:
+            mode === 'replace'
+              ? 'Import Excel: Database Siswa Baru'
+              : 'Import Excel: Gabungkan Data Siswa',
+          details:
+            mode === 'replace'
+              ? `Mengganti seluruh database dengan ${importedStudents.length} siswa dari file Excel.`
+              : `Menggabungkan ${importedStudents.length} siswa dari file Excel (total aktif: ${finalStudentsList.length} siswa).`,
+          studentCount: finalStudentsList.length,
+          format: 'XLSX',
+          fileName: meta?.fileName,
+          status: 'success'
+        });
+      }
+
+      if (!meta?.isUndo) {
+        showToast(
+          mode === 'replace' ? 'Database Siswa Baru Aktif' : 'Data Excel Berhasil Digabung',
+          mode === 'replace'
+            ? `${importedStudents.length} siswa dari file Excel langsung diterapkan sebagai database siswa baru.`
+            : `${importedStudents.length} siswa dari file Excel berhasil ditambahkan/diperbarui ke database.`,
+          'success'
+        );
+      }
+
+      // Sync batch to cloud if Google Apps Script URL is configured
+      if (config.googleScriptUrl && finalStudentsList.length > 0) {
+        fetch(config.googleScriptUrl, {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'updateData',
+            type: 'students',
+            data: finalStudentsList
+          })
+        })
+          .then(() => {
+            recordDataPushSuccess();
+            backupDatabaseToDrive();
+          })
+          .catch((err) => console.warn('Cloud sync after Excel import skipped:', err));
+      }
+    },
+    [students, config.googleScriptUrl, recordDataPushSuccess, backupDatabaseToDrive, showToast, appendStudentDbLog]
+  );
+
+  // 1c. Explicit Save Student Database Snapshot + Cloud Push + Activity Log
+  const handleSaveStudentDatabase = useCallback(
+    async (note?: string) => {
+      saveStudents(students);
+      saveAppConfig(config);
+      const savedAt = saveLastStudentDbSaveTime();
+      setLastStudentDbSaveAt(savedAt);
+      autoSaveJSONSnapshot();
+
+      const hasCloud = Boolean(config.googleScriptUrl);
+      if (hasCloud) {
+        fetch(config.googleScriptUrl, {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'updateData',
+            type: 'students',
+            data: students
+          })
+        })
+          .then(() => {
+            recordDataPushSuccess();
+            backupDatabaseToDrive();
+          })
+          .catch((err) => console.warn('Cloud sync during manual save skipped:', err));
+      }
+
+      appendStudentDbLog({
+        action: 'save_data',
+        title: 'Simpan Database Siswa',
+        details:
+          note && note.trim()
+            ? note.trim()
+            : hasCloud
+            ? `Menyimpan ${students.length} data siswa ke penyimpanan lokal, snapshot JSON, dan sinkronisasi cloud.`
+            : `Menyimpan ${students.length} data siswa ke penyimpanan lokal dan snapshot JSON.`,
+        studentCount: students.length,
+        format: hasCloud ? 'LOCAL+CLOUD' : 'LOCAL',
+        status: 'success'
+      });
+
+      showToast(
+        'Database Siswa Tersimpan',
+        `${students.length} data siswa berhasil disimpan & tercatat di Log Database.`,
+        'success'
+      );
+    },
+    [students, config, recordDataPushSuccess, backupDatabaseToDrive, appendStudentDbLog, showToast]
   );
 
   // 2. Violation CRUD
@@ -2287,7 +2622,7 @@ export default function App() {
   }, [askConfirm, showToast, syncCloudData]);
 
   return (
-    <div className="bg-slate-50 text-slate-800 min-h-screen flex flex-col font-sans selection:bg-red-500 selection:text-white">
+    <div className="glass-app-canvas glass-ui bg-[#F4F4F6] dark:bg-[#0C0C0E] text-[#111111] dark:text-zinc-100 min-h-screen flex flex-col font-sans selection:bg-[#111111] selection:text-white">
       {/* Toast Notifications */}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 
@@ -2314,50 +2649,38 @@ export default function App() {
       <AnimatePresence>
         {!isLoggedIn && (
           <LoginModal 
-            isLoggedIn={isLoggedIn} 
+            isLoggedIn={isLoggedIn}
+            users={userAccounts}
             onLoginSuccess={handleLoginSuccess} 
             onOpenStudentAssessment={() => setIsStudentAssessmentModalOpen(true)}
+            glassTheme={glassTheme}
+            onToggleGlassTheme={handleToggleGlassTheme}
           />
         )}
       </AnimatePresence>
-
-      {/* Dashboard Background Music */}
-      {isLoggedIn && (
-        <>
-          <div className="absolute inset-0 pointer-events-none opacity-0 invisible overflow-hidden z-[-1]">
-            <iframe
-              width="100%"
-              height="100%"
-              src={`https://www.youtube.com/embed/O0StKlRHVeE?autoplay=1&loop=1&playlist=O0StKlRHVeE&controls=0&showinfo=0&modestbranding=1&enablejsapi=1&mute=${isDashboardMuted ? 1 : 0}`}
-              title="Dashboard BGM"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            />
-          </div>
-          <button
-            onClick={() => setIsDashboardMuted(!isDashboardMuted)}
-            className="fixed bottom-6 right-6 z-50 w-12 h-12 bg-white border border-slate-200 rounded-full shadow-xl flex items-center justify-center text-slate-600 hover:text-red-600 hover:bg-slate-50 transition-all"
-            title={isDashboardMuted ? "Aktifkan Musik" : "Matikan Musik"}
-          >
-            {isDashboardMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-          </button>
-        </>
-      )}
 
       {/* Main Row Container */}
       <div className="flex flex-col md:flex-row min-h-screen flex-1 relative">
         {/* Sidebar */}
         <Sidebar
           activeTab={activeTab}
-          onSelectTab={setActiveTab}
+          onSelectTab={(tab) => {
+            if (tab === 'user-accounts') {
+              setUserAccountsSubTab('profile');
+            }
+            setActiveTab(tab);
+          }}
           isOpenMobile={isMobileSidebarOpen}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
+          onLogout={handleLogout}
           userRole={userRole}
+          currentUser={currentUser}
           enableSpecialChronology={config.enableSpecialChronology}
           sidebarOrder={config.sidebarOrder}
         />
 
-        {/* Main Content Area */}
-        <main className="flex-1 flex flex-col min-w-0">
+        {/* Main Content Workspace Panel (Inset Rounded Pure White Canvas on Desktop) */}
+        <main className="flex-1 flex flex-col min-w-0 bg-white dark:bg-[#141417] md:my-2.5 md:mr-2.5 md:rounded-[24px] md:border md:border-[#EAEAEF] dark:md:border-white/10 md:shadow-[0_1px_3px_rgba(17,17,17,0.03)] overflow-x-clip">
           <Header
             activeTabTitle={tabTitles[activeTab] || 'Dashboard'}
             config={effectiveConfig}
@@ -2366,6 +2689,11 @@ export default function App() {
             onToggleMobileSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
             onLogout={handleLogout}
             userRole={userRole}
+            currentUser={currentUser}
+            onOpenUserAccounts={(subTab = 'profile') => {
+              setUserAccountsSubTab(subTab);
+              setActiveTab('user-accounts');
+            }}
             connectionStatus={connectionStatus}
             lastPingTime={lastPingTime}
             lastPushTime={lastPushTime}
@@ -2376,16 +2704,38 @@ export default function App() {
             onOpenIntegrityReport={() => setIsIntegrityModalOpen(true)}
             onCheckConnection={checkConnection}
             onShowToast={showToast}
+            glassTheme={glassTheme}
+            onToggleGlassTheme={handleToggleGlassTheme}
           />
 
-          <div className="flex-1 p-4 md:p-8 space-y-6 md:space-y-8 overflow-y-auto">
+          <div className="flex-1 px-3.5 pt-4 pb-24 sm:p-6 sm:pb-24 md:p-7 md:pb-8 space-y-5 md:space-y-6 overflow-y-auto overflow-x-hidden">
+            {currentUser?.mustChangePassword && activeTab !== 'user-accounts' && (
+              <div className="no-print bg-amber-50 dark:bg-amber-500/12 border border-amber-200 dark:border-amber-500/30 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                  <p className="font-medium leading-snug">
+                    Akun <strong>{currentUser.fullName}</strong> masih memakai sandi awal standar (<strong>313131</strong>). Segera ubah kata sandi pribadi Anda demi keamanan data.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserAccountsSubTab('profile');
+                    setActiveTab('user-accounts');
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#111111] hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-[#111111] font-semibold text-xs shrink-0 cursor-pointer transition-colors"
+                >
+                  Ubah Password Sekarang
+                </button>
+              </div>
+            )}
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeTab}
-                initial={{ opacity: 0, y: 10 }}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.2, ease: "easeOut" }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.18, ease: "easeOut" }}
                 className="w-full h-full"
               >
                 {activeTab === 'dashboard' && (
@@ -2397,6 +2747,8 @@ export default function App() {
                 medicalRecords={medicalRecords}
                 connectingJournals={connectingJournals}
                 announcement={announcement}
+                userRole={userRole}
+                glassTheme={glassTheme}
                 onOpenViolationModal={() => {
                   setActiveTab('violations');
                   setIsViolationModalOpenExternal(true);
@@ -2446,6 +2798,8 @@ export default function App() {
                 onSaveStudent={handleSaveStudent}
                 onDeleteStudent={handleDeleteStudent}
                 onSaveJournal={handleSaveJournal}
+                onSaveViolation={handleSaveViolation}
+                onDeleteViolation={handleDeleteViolation}
                 onNavigateTab={setActiveTab}
                 onShowToast={showToast}
                 onAskConfirm={askConfirm}
@@ -2469,6 +2823,10 @@ export default function App() {
                 onAskConfirm={askConfirm}
                 onSync={pushPrayerAttendanceToCloud}
                 isSyncing={isSyncing}
+                currentUserName={currentUser?.fullName}
+                menstruationRecords={menstruationRecords}
+                violations={violations}
+                onSaveViolation={handleSaveViolation}
                 onNavigateTab={setActiveTab}
               />
             )}
@@ -2492,8 +2850,14 @@ export default function App() {
                 violations={violations}
                 counseling={counseling}
                 config={effectiveConfig}
+                studentDbLogs={studentDbLogs}
+                lastSavedAt={lastStudentDbSaveAt}
                 onSaveStudent={handleSaveStudent}
                 onDeleteStudent={handleDeleteStudent}
+                onBulkImportStudents={handleBulkImportStudents}
+                onSaveStudentDatabase={handleSaveStudentDatabase}
+                onRecordStudentExportLog={handleRecordStudentExportLog}
+                onClearStudentDbLogs={handleClearStudentDbLogs}
                 onOpenViolationForStudent={(sid) => {
                   setActiveTab('violations');
                   setIsViolationModalOpenExternal(true);
@@ -2528,6 +2892,7 @@ export default function App() {
                 onAskConfirm={askConfirm}
                 isViolationModalOpenExternal={isViolationModalOpenExternal}
                 onCloseExternalModal={() => setIsViolationModalOpenExternal(false)}
+                currentUserName={currentUser?.fullName}
               />
             )}
 
@@ -2631,8 +2996,12 @@ export default function App() {
               <SpecialChronologyTab
                 students={studentsWithViolationCounts}
                 violations={violations}
+                leaves={leaves}
+                medicalRecords={medicalRecords}
                 cases={specialCases}
                 config={effectiveConfig}
+                currentUser={currentUser}
+                printBranch={printBranch}
                 onSaveCase={handleSaveSpecialCase}
                 onDeleteCase={handleDeleteSpecialCase}
                 onShowToast={showToast}
@@ -2647,6 +3016,7 @@ export default function App() {
                 logRecords={kemensosLogRecords}
                 onSaveLogRecord={handleSaveKemensosLogRecord}
                 onDeleteLogRecord={handleDeleteKemensosLogRecord}
+                onReplaceAllLogRecords={handleReplaceAllKemensosLogRecords}
                 onShowToast={showToast}
                 onAskConfirm={askConfirm}
               />
@@ -2681,6 +3051,18 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'user-accounts' && currentUser && (
+              <UserAccountsTab
+                currentUser={currentUser}
+                users={userAccounts}
+                config={effectiveConfig}
+                initialSubTab={userAccountsSubTab}
+                onUpdateUsers={handleUpdateUserAccounts}
+                onShowToast={showToast}
+                onAskConfirm={askConfirm}
+              />
+            )}
+
             {activeTab === 'settings' && userRole === 'admin' && (
               <SettingsTab
                 config={config}
@@ -2696,6 +3078,15 @@ export default function App() {
           </div>
         </main>
       </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      {isLoggedIn && (
+        <MobileBottomNav
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          onOpenMenu={() => setIsMobileSidebarOpen(true)}
+        />
+      )}
 
       {/* Portal Self-Access Modal (Accessible from Login & Anywhere) */}
       <StudentAssessmentPortalModal

@@ -98,21 +98,28 @@ export const LiveMonitorTab: React.FC<LiveMonitorTabProps> = ({
     return () => clearInterval(timer);
   }, []);
 
-  // 30s Countdown timer for auto-refresh
+  const onSyncCloudRef = useRef(onSyncCloud);
+  useEffect(() => {
+    onSyncCloudRef.current = onSyncCloud;
+  }, [onSyncCloud]);
+
+  // 30s Countdown timer for auto-refresh (pure state updater)
   useEffect(() => {
     const countdownTimer = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          if (onSyncCloud) {
-            onSyncCloud().catch(() => {});
-          }
-          return 30;
-        }
-        return prev - 1;
-      });
+      setCountdown((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => clearInterval(countdownTimer);
-  }, [onSyncCloud]);
+  }, []);
+
+  // Trigger cloud sync outside render/state updater when countdown reaches 0
+  useEffect(() => {
+    if (countdown === 0) {
+      setCountdown(30);
+      if (onSyncCloudRef.current) {
+        onSyncCloudRef.current().catch(() => {});
+      }
+    }
+  }, [countdown]);
 
   // Handle Fullscreen toggle
   const toggleFullscreen = useCallback(() => {

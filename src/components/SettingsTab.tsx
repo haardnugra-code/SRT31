@@ -42,6 +42,71 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [pingLatency, setPingLatency] = useState<number | null>(null);
   const [showScriptModal, setShowScriptModal] = useState<boolean>(false);
 
+  // Master Print & Signatory Config State
+  const [kopKiri, setKopKiri] = useState<string>(config.kopKiri || '');
+  const [kopKanan, setKopKanan] = useState<string>(config.kopKanan || '');
+  const [printCity, setPrintCity] = useState<string>(config.printCity || 'Palembang');
+  const [kepalaSekolah, setKepalaSekolah] = useState<string>(config.kepalaSekolah || '');
+  const [kepalaSekolahNip, setKepalaSekolahNip] = useState<string>(config.kepalaSekolahNip || '');
+  const [kepalaSekolahTitle, setKepalaSekolahTitle] = useState<string>(
+    config.kepalaSekolahTitle || 'Kepala Sekolah Rakyat Terintegrasi 31'
+  );
+  const [waliAsrama, setWaliAsrama] = useState<string>(config.waliAsrama || '');
+  const [waliAsramaNip, setWaliAsramaNip] = useState<string>(config.waliAsramaNip || '');
+  const [waliAsramaTitle, setWaliAsramaTitle] = useState<string>(
+    config.waliAsramaTitle || 'Kepala Asrama / Wali Asrama'
+  );
+  const [defaultCaretakerName, setDefaultCaretakerName] = useState<string>(
+    config.defaultCaretakerName || config.waliAsrama || ''
+  );
+  const [defaultCaretakerNip, setDefaultCaretakerNip] = useState<string>(
+    config.defaultCaretakerNip || ''
+  );
+  const [defaultCaretakerTitle, setDefaultCaretakerTitle] = useState<string>(
+    config.defaultCaretakerTitle || 'Wali Asuh / Pekerja Sosial'
+  );
+  const [bkCounselorName, setBkCounselorName] = useState<string>(
+    config.bkCounselorName || config.waliAsrama || ''
+  );
+  const [bkCounselorNip, setBkCounselorNip] = useState<string>(
+    config.bkCounselorNip || config.waliAsramaNip || ''
+  );
+  const [ukspetugasName, setUkspetugasName] = useState<string>(
+    config.ukspetugasName || ''
+  );
+  const [ukspetugasNip, setUkspetugasNip] = useState<string>(
+    config.ukspetugasNip || ''
+  );
+
+  const handleSaveMasterPrintConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    const updated: AppConfig = {
+      ...config,
+      kopKiri,
+      kopKanan,
+      printCity: printCity.trim() || 'Palembang',
+      kepalaSekolah,
+      kepalaSekolahNip,
+      kepalaSekolahTitle,
+      waliAsrama,
+      waliAsramaNip,
+      waliAsramaTitle,
+      defaultCaretakerName,
+      defaultCaretakerNip,
+      defaultCaretakerTitle,
+      bkCounselorName,
+      bkCounselorNip,
+      ukspetugasName,
+      ukspetugasNip,
+    };
+    onSaveConfig(updated);
+    onShowToast(
+      'Pengaturan Cetak Tersimpan!',
+      'Kop surat dan seluruh pejabat penandatangan default berhasil diperbarui untuk semua fitur cetak PDF.',
+      'success'
+    );
+  };
+
   const formattedLastSync = useMemo(() => {
     if (!lastSyncTime) return 'Belum pernah disinkronkan';
     try {
@@ -255,6 +320,206 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             >
               <Save className="w-4 h-4" />
               <span>Simpan URL Database</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* 3B. Master Kop Surat & Pejabat Penandatangan Default (Seluruh Cetak PDF) */}
+      <div className="bg-white p-6 sm:p-7 rounded-3xl border border-slate-200 shadow-sm space-y-5">
+        <div className="border-b border-slate-100 pb-3">
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-red-600" />
+            <span>Pengaturan Kustom Kop Surat & Pejabat Penandatangan Default (Seluruh Cetak PDF)</span>
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Atur Kop Surat, Kota Cetak, serta Nama/Jabatan/NIP Pejabat Penandatangan default untuk seluruh fitur cetak PDF (Generator Surat, Rapor Karakter, Asesmen Psikologi, Pencatatan Kemensos, Izin Pulang, Pelanggaran, Konseling BK, UKS, dll).
+          </p>
+        </div>
+
+        <form onSubmit={handleSaveMasterPrintConfig} className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Kop Surat Baris Atas (Kementerian / Instansi Induk)
+              </label>
+              <textarea
+                rows={3}
+                value={kopKiri}
+                onChange={(e) => setKopKiri(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-medium"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Kop Surat Baris Bawah (Nama Sekolah Rakyat / Sentra / Alamat)
+              </label>
+              <textarea
+                rows={3}
+                value={kopKanan}
+                onChange={(e) => setKopKanan(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-medium"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Kota Cetak Default</label>
+              <input
+                type="text"
+                value={printCity}
+                onChange={(e) => setPrintCity(e.target.value)}
+                placeholder="Palembang"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Jabatan Kepala Sekolah</label>
+              <input
+                type="text"
+                value={kepalaSekolahTitle}
+                onChange={(e) => setKepalaSekolahTitle(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Jabatan Kepala / Wali Asrama</label>
+              <input
+                type="text"
+                value={waliAsramaTitle}
+                onChange={(e) => setWaliAsramaTitle(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <p className="text-xs font-black uppercase tracking-wider text-slate-800">
+                1. Kepala Sekolah / Pejabat Pengesah Utama
+              </p>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Nama Lengkap & Gelar</label>
+                <input
+                  type="text"
+                  value={kepalaSekolah}
+                  onChange={(e) => setKepalaSekolah(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">NIP Kepala Sekolah</label>
+                <input
+                  type="text"
+                  value={kepalaSekolahNip}
+                  onChange={(e) => setKepalaSekolahNip(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <p className="text-xs font-black uppercase tracking-wider text-slate-800">
+                2. Kepala Asrama / Wali Asrama Default
+              </p>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Nama Lengkap & Gelar</label>
+                <input
+                  type="text"
+                  value={waliAsrama}
+                  onChange={(e) => setWaliAsrama(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">NIP Kepala / Wali Asrama</label>
+                <input
+                  type="text"
+                  value={waliAsramaNip}
+                  onChange={(e) => setWaliAsramaNip(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl p-2 text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <p className="text-[11px] font-black uppercase tracking-wider text-slate-700">
+                3. Wali Asuh / Peksos Default
+              </p>
+              <input
+                type="text"
+                value={defaultCaretakerTitle}
+                onChange={(e) => setDefaultCaretakerTitle(e.target.value)}
+                placeholder="Jabatan Wali Asuh"
+                className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs"
+              />
+              <input
+                type="text"
+                value={defaultCaretakerName}
+                onChange={(e) => setDefaultCaretakerName(e.target.value)}
+                placeholder="Nama Wali Asuh Default"
+                className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs font-semibold"
+              />
+              <input
+                type="text"
+                value={defaultCaretakerNip}
+                onChange={(e) => setDefaultCaretakerNip(e.target.value)}
+                placeholder="NIP Wali Asuh"
+                className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs"
+              />
+            </div>
+
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <p className="text-[11px] font-black uppercase tracking-wider text-slate-700">
+                4. Konselor / Guru BK Default
+              </p>
+              <input
+                type="text"
+                value={bkCounselorName}
+                onChange={(e) => setBkCounselorName(e.target.value)}
+                placeholder="Nama Konselor / Guru BK"
+                className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs font-semibold"
+              />
+              <input
+                type="text"
+                value={bkCounselorNip}
+                onChange={(e) => setBkCounselorNip(e.target.value)}
+                placeholder="NIP Konselor BK"
+                className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs"
+              />
+            </div>
+
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <p className="text-[11px] font-black uppercase tracking-wider text-slate-700">
+                5. Petugas Medis / UKS Default
+              </p>
+              <input
+                type="text"
+                value={ukspetugasName}
+                onChange={(e) => setUkspetugasName(e.target.value)}
+                placeholder="Nama Petugas UKS / Medis"
+                className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs font-semibold"
+              />
+              <input
+                type="text"
+                value={ukspetugasNip}
+                onChange={(e) => setUkspetugasNip(e.target.value)}
+                placeholder="NIP Petugas UKS"
+                className="w-full bg-white border border-slate-200 rounded-lg p-1.5 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end pt-2">
+            <button
+              type="submit"
+              className="bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs px-6 py-3 rounded-xl flex items-center gap-2 shadow-sm transition active:scale-95 cursor-pointer"
+            >
+              <Save className="w-4 h-4 text-amber-400" />
+              <span>Simpan Pengaturan Cetak & Penandatangan Default</span>
             </button>
           </div>
         </form>

@@ -23,9 +23,15 @@ import {
   Save,
   RotateCcw,
   ChevronRight,
-  HelpCircle
+  HelpCircle,
+  FileSpreadsheet,
+  Download,
+  CheckCircle2,
+  MessageSquare,
+  ShieldCheck
 } from 'lucide-react';
-import { Student, Violation, AppConfig } from '../types';
+import * as XLSX from 'xlsx';
+import { Student, Violation, ViolationStatus, Counseling, AppConfig } from '../types';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { formatDateIndonesian } from '../utils/dateFormatter';
 import { getViolationTemplates, compressImageFile } from '../services/storage';
@@ -42,6 +48,9 @@ interface ViolationsTabProps {
   onAskConfirm: (title: string, message: string) => Promise<boolean>;
   isModalOpenExternal?: boolean;
   onCloseExternalModal?: () => void;
+  currentUserName?: string;
+  onSaveCounseling?: (counseling: Counseling, isEdit: boolean) => void;
+  onOpenCounselingTab?: () => void;
 }
 
 export const ViolationsTab: React.FC<ViolationsTabProps> = ({
@@ -53,11 +62,16 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
   onShowToast,
   onAskConfirm,
   isModalOpenExternal = false,
-  onCloseExternalModal
+  onCloseExternalModal,
+  currentUserName,
+  onSaveCounseling,
+  onOpenCounselingTab
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [levelFilter, setLevelFilter] = useState('');
   const [studentFilter, setStudentFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'' | ViolationStatus>('');
+  const [formStudentSearch, setFormStudentSearch] = useState('');
 
   // Page View Mode: 'list' or 'form'
   const [viewMode, setViewMode] = useState<'list' | 'form'>('list');
@@ -71,7 +85,8 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
   const [explanation, setExplanation] = useState<string>('');
   const [sanction, setSanction] = useState<string>('');
   const [note, setNote] = useState<string>('');
-  const [reporter, setReporter] = useState<string>('Wali Asrama');
+  const [reporter, setReporter] = useState<string>(currentUserName || 'Wali Asrama');
+  const [violationStatus, setViolationStatus] = useState<ViolationStatus>('Baru');
   const [photo, setPhoto] = useState<string>('');
   const [proofMode, setProofMode] = useState<'upload' | 'url'>('upload');
   const [urlInput, setUrlInput] = useState<string>('');
@@ -213,6 +228,7 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
 
   const handleOpenAddModal = (defaultStudentId?: string) => {
     setEditingViolationId(null);
+    setFormStudentSearch('');
     setStudentId(defaultStudentId || students[0]?.id || '');
     setLevel(1);
     setDate(new Date().toISOString().split('T')[0]);
@@ -220,7 +236,8 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
     setViolationType(firstType);
     updateTypeDetails(firstType, 1);
     setNote('');
-    setReporter('Wali Asrama');
+    setReporter(currentUserName || 'Wali Asrama');
+    setViolationStatus('Baru');
     setPhoto('');
     setUrlInput('');
     setProofMode('upload');
@@ -229,6 +246,7 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
 
   const handleOpenEditModal = (v: Violation) => {
     setEditingViolationId(v.id);
+    setFormStudentSearch('');
     setStudentId(v.studentId);
     setLevel(v.level);
     setDate(v.date);
@@ -238,7 +256,8 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
     const match = templatesList.find((t) => t.text === v.violation);
     setExplanation(match?.explanation || '');
     setNote(v.note || '');
-    setReporter(v.reporter || 'Wali Asrama');
+    setReporter(v.reporter || currentUserName || 'Wali Asrama');
+    setViolationStatus(v.status || 'Baru');
     const existingPhoto = v.photo || '';
     setPhoto(existingPhoto);
     if (existingPhoto.startsWith('http://') || existingPhoto.startsWith('https://')) {
@@ -282,13 +301,43 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
     setUrlInput('');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const student = students.find((s) => String(s.id) === String(studentId));
     if (!student) {
       onShowToast('Siswa Tidak Valid', 'Silakan pilih siswa terlebih dahulu.', 'warning');
       return;
     }
+
+    // Validate proof URL safely
+    let sanitizedPhoto = photo;
+    if (proofMode === 'url' && urlInput.trim()) {
+      const trimmedUrl = urlInput.trim();
+      if (!trimmedUrl.startsWith('https://') && !trimmedUrl.startsWith('http://')) {
+        onShowToast('URL Bukti Tidak Valid', 'Tautan bukti harus diawali dengan https:// atau http://.', 'warning');
+        return;
+      }
+      sanitizedPhoto = trimmedUrl;
+    }
+
+    // Duplicate prevention check for new reports
+    if (!editingViolationId) {
+      const isDuplicate = violations.some(
+        (v) =>
+          String(v.studentId).trim().toLowerCase() === String(studentId).trim().toLowerCase() &&
+          v.date === date &&
+          v.violation.trim().toLowerCase() === violationType.trim().toLowerCase()
+      );
+      if (isDuplicate) {
+        const proceed = await onAskConfirm(
+          'Laporan Serupa Sudah Ada',
+          `Pelanggaran "${violationType}" untuk ${student.name} pada tanggal ${date} sudah tercatat. Tetap simpan sebagai laporan baru?`
+        );
+        if (!proceed) return;
+      }
+    }
+
+    const isResolved = violationStatus === 'Sanksi Selesai' || violationStatus === 'Dibatalkan';
 
     if (editingViolationId) {
       const existing = violations.find((v) => v.id === editingViolationId);
@@ -302,9 +351,13 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
         sanction,
         note,
         reporter,
-        photo,
+        photo: sanitizedPhoto,
         semester: existing?.semester || config.semester || 'Genap',
-        academicYear: existing?.academicYear || config.academicYear || '2025/2026'
+        academicYear: existing?.academicYear || config.academicYear || '2025/2026',
+        status: violationStatus,
+        resolvedAt: isResolved ? existing?.resolvedAt || new Date().toISOString() : undefined,
+        resolvedBy: isResolved ? currentUserName || reporter : undefined,
+        escalatedToCounselingId: existing?.escalatedToCounselingId
       };
       onSaveViolation(updatedViolation, true);
       onShowToast('Diperbarui', 'Data pelanggaran berhasil diubah.', 'success');
@@ -319,9 +372,12 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
         sanction,
         note,
         reporter,
-        photo,
+        photo: sanitizedPhoto,
         semester: config.semester || 'Genap',
-        academicYear: config.academicYear || '2025/2026'
+        academicYear: config.academicYear || '2025/2026',
+        status: violationStatus,
+        resolvedAt: isResolved ? new Date().toISOString() : undefined,
+        resolvedBy: isResolved ? currentUserName || reporter : undefined
       };
       onSaveViolation(newViolation, false);
       onShowToast('Kasus Tersimpan', 'Pencatatan pelanggaran berhasil ditambahkan.', 'success');
@@ -329,6 +385,138 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
 
     clearDraft();
     handleBackToList();
+  };
+
+  const handleUpdateViolationStatus = (v: Violation, nextStatus: ViolationStatus) => {
+    const isResolved = nextStatus === 'Sanksi Selesai' || nextStatus === 'Dibatalkan';
+    const updated: Violation = {
+      ...v,
+      status: nextStatus,
+      resolvedAt: isResolved ? new Date().toISOString() : undefined,
+      resolvedBy: isResolved ? currentUserName || v.reporter : undefined
+    };
+    onSaveViolation(updated, true);
+    onShowToast(
+      'Status Diperbarui',
+      `Status kasus ${v.studentName} diubah menjadi "${nextStatus}".`,
+      'success'
+    );
+  };
+
+  const handleEscalateToCounseling = async (v: Violation) => {
+    if (!onSaveCounseling) {
+      onShowToast('Konseling Belum Terhubung', 'Fitur eskalasi BK tidak tersedia di konteks ini.', 'warning');
+      return;
+    }
+
+    if (v.escalatedToCounselingId) {
+      if (onOpenCounselingTab) onOpenCounselingTab();
+      return;
+    }
+
+    const confirmed = await onAskConfirm(
+      'Eskalasi Pelanggaran ke Layanan BK?',
+      `Buat rujukan kasus konseling BK otomatis untuk ${v.studentName} terkait pelanggaran Tingkat ${v.level} ("${v.violation}")?`
+    );
+    if (!confirmed) return;
+
+    const counselingId = `c-esc-${Date.now()}`;
+    const urgencyLevel =
+      v.level >= 4
+        ? 'Mendesak / Darurat'
+        : v.level === 3
+        ? 'Perhatian Khusus'
+        : 'Rutin';
+
+    const newCounseling: Counseling = {
+      id: counselingId,
+      studentId: v.studentId,
+      studentName: v.studentName,
+      date: new Date().toISOString().split('T')[0],
+      time: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+      counselor: config.bkCounselorName || currentUserName || 'Guru BK',
+      counselorNip: config.bkCounselorNip || '',
+      accompanyingPerson: v.reporter,
+      counselingType: 'Konseling Individu',
+      counselingField: 'Kedisiplinan & Tata Tertib',
+      urgencyLevel,
+      confidentiality: 'Terbatas',
+      caseDescription: `[Eskalasi Pelanggaran Tingkat ${v.level}] ${v.violation}`,
+      backgroundAnalysis: v.note || `Dirujuk dari catatan pelanggaran tanggal ${v.date} oleh ${v.reporter}.`,
+      notes: `Sanksi pedoman: ${v.sanction}. Menunggu asesmen dan pendampingan konselor BK.`,
+      followUp: 'Jadwalkan sesi pembinaan individu & evaluasi perkembangan perilaku bersama Wali Asuh.',
+      status: 'Open'
+    };
+
+    onSaveCounseling(newCounseling, false);
+    onSaveViolation(
+      {
+        ...v,
+        status: 'Dalam Pembinaan',
+        escalatedToCounselingId: counselingId
+      },
+      true
+    );
+    onShowToast(
+      'Tereskalasi ke BK',
+      `Kasus ${v.studentName} berhasil dirujuk ke Layanan Konseling & BK.`,
+      'success'
+    );
+  };
+
+  const handleExportViolationsExcel = () => {
+    if (filteredViolations.length === 0) {
+      onShowToast('Data Kosong', 'Tidak ada data pelanggaran untuk diekspor.', 'warning');
+      return;
+    }
+    const rows = filteredViolations.map((v, idx) => ({
+      No: idx + 1,
+      Tanggal: v.date,
+      NISN: v.studentId,
+      'Nama Siswa': v.studentName,
+      Tingkat: `Tingkat ${v.level}`,
+      Pelanggaran: v.violation,
+      Sanksi: v.sanction,
+      'Status Tindak Lanjut': v.status || 'Baru',
+      'Catatan Asrama': v.note || '-',
+      Pelapor: v.reporter,
+      'Eskalasi BK': v.escalatedToCounselingId ? 'Ya' : 'Tidak',
+      'Diselesaikan Oleh': v.resolvedBy || '-',
+      Semester: `${v.semester || config.semester || 'Genap'} ${v.academicYear || config.academicYear || ''}`
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Rekap Pelanggaran');
+    const dateStr = new Date().toISOString().split('T')[0];
+    const fileName = `Rekap_Pelanggaran_Siswa_${dateStr}.xlsx`;
+    XLSX.writeFile(wb, fileName);
+    onShowToast('Excel Diunduh', `${filteredViolations.length} data pelanggaran disimpan ke ${fileName}.`, 'success');
+  };
+
+  const handleExportViolationsJSON = () => {
+    if (filteredViolations.length === 0) {
+      onShowToast('Data Kosong', 'Tidak ada data pelanggaran untuk diekspor.', 'warning');
+      return;
+    }
+    const payload = {
+      schemaVersion: '1.0.0',
+      exportedAt: new Date().toISOString(),
+      totalViolations: filteredViolations.length,
+      semester: config.semester || 'Genap',
+      academicYear: config.academicYear || '2025/2026',
+      violations: filteredViolations
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const fileName = `Database_Pelanggaran_${new Date().toISOString().split('T')[0]}.json`;
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    onShowToast('JSON Diunduh', `${filteredViolations.length} catatan pelanggaran disimpan ke ${fileName}.`, 'success');
   };
 
   const handleDelete = async (id: string, name: string) => {
@@ -366,6 +554,29 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
     onShowToast('Riwayat Berhasil Dicetak', `Buku Historis Pelanggaran ${studentName} siap dibagikan.`, 'success');
   };
 
+  const formFilteredStudents = useMemo(() => {
+    const q = formStudentSearch.trim().toLowerCase();
+    if (!q) return students;
+    return students.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.id.toLowerCase().includes(q) ||
+        s.dorm.toLowerCase().includes(q) ||
+        s.class.toLowerCase().includes(q)
+    );
+  }, [students, formStudentSearch]);
+
+  const violationStats = useMemo(() => {
+    const total = violations.length;
+    const baru = violations.filter((v) => !v.status || v.status === 'Baru').length;
+    const pembinaan = violations.filter((v) => v.status === 'Dalam Pembinaan').length;
+    const selesai = violations.filter((v) => v.status === 'Sanksi Selesai').length;
+    const needEscalationCount = violations.filter(
+      (v) => v.level >= 3 && !v.escalatedToCounselingId && v.status !== 'Sanksi Selesai' && v.status !== 'Dibatalkan'
+    ).length;
+    return { total, baru, pembinaan, selesai, needEscalationCount };
+  }, [violations]);
+
   const filteredViolations = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return violations.filter((v) => {
@@ -373,15 +584,18 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
         v.studentName.toLowerCase().includes(q) ||
         v.violation.toLowerCase().includes(q) ||
         (v.sanction && v.sanction.toLowerCase().includes(q)) ||
-        (v.note && v.note.toLowerCase().includes(q));
+        (v.note && v.note.toLowerCase().includes(q)) ||
+        (v.reporter && v.reporter.toLowerCase().includes(q));
       const matchLevel = levelFilter === '' || String(v.level) === levelFilter;
       const matchStudent =
         studentFilter === '' ||
         String(v.studentId).trim().toLowerCase() === studentFilter.trim().toLowerCase() ||
         String(v.studentName).trim().toLowerCase() === studentFilter.trim().toLowerCase();
-      return matchName && matchLevel && matchStudent;
+      const effectiveStatus: ViolationStatus = v.status || 'Baru';
+      const matchStatus = statusFilter === '' || effectiveStatus === statusFilter;
+      return matchName && matchLevel && matchStudent && matchStatus;
     });
-  }, [violations, searchQuery, levelFilter, studentFilter]);
+  }, [violations, searchQuery, levelFilter, studentFilter, statusFilter]);
 
   const monthlyData = useMemo(() => {
     const dataMap: Record<string, { label: string, count: number }> = {};
@@ -520,13 +734,23 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Pilih Siswa / Murid *
                 </label>
+                <div className="relative mb-2">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={formStudentSearch}
+                    onChange={(e) => setFormStudentSearch(e.target.value)}
+                    placeholder="Ketik cepat nama / NISN / asrama..."
+                    className="w-full border border-slate-200 bg-white rounded-xl pl-8 pr-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500"
+                  />
+                </div>
                 <select
                   value={studentId}
                   onChange={(e) => setStudentId(e.target.value)}
                   required
                   className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-2.5 text-xs md:text-sm focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500"
                 >
-                  {students.map((s) => (
+                  {formFilteredStudents.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name} ({s.class} - {s.dorm})
                     </option>
@@ -559,6 +783,22 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
                   className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-2.5 text-xs md:text-sm focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500"
                   placeholder="e.g. Wali Asrama / Wali Kelas / Petugas Piket"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Status Tindak Lanjut Kasus
+                </label>
+                <select
+                  value={violationStatus}
+                  onChange={(e) => setViolationStatus(e.target.value as ViolationStatus)}
+                  className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-2.5 text-xs md:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500"
+                >
+                  <option value="Baru">Baru (Belum Ditindaklanjuti)</option>
+                  <option value="Dalam Pembinaan">Dalam Pembinaan / Proses BK</option>
+                  <option value="Sanksi Selesai">Sanksi Selesai (Tuntas)</option>
+                  <option value="Dibatalkan">Dibatalkan / Klarifikasi</option>
+                </select>
               </div>
 
               {studentId && (
@@ -655,13 +895,13 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Rekomendasi Sanksi Sesuai Buku Saku
+                    Sanksi Edukatif (Otomatis dari Buku Saku, dapat disesuaikan)
                   </label>
                   <textarea
                     value={sanction}
-                    readOnly
+                    onChange={(e) => setSanction(e.target.value)}
                     rows={3}
-                    className="w-full border border-slate-200 bg-slate-100 rounded-xl px-3.5 py-2 text-xs text-red-700 font-bold resize-none focus:outline-none"
+                    className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-2 text-xs text-red-700 font-bold resize-none focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500"
                   />
                 </div>
               </div>
@@ -842,15 +1082,31 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button
+            type="button"
+            onClick={handleExportViolationsExcel}
+            className="bg-emerald-600 text-white text-xs font-bold px-3 py-2.5 rounded-lg hover:bg-emerald-700 shadow-xs transition active:scale-95 flex items-center gap-1.5"
+            title="Ekspor rekap pelanggaran terfilter ke Excel (.xlsx)"
+          >
+            <FileSpreadsheet className="w-4 h-4" /> Export Excel
+          </button>
+          <button
+            type="button"
+            onClick={handleExportViolationsJSON}
+            className="bg-slate-800 text-white text-xs font-bold px-3 py-2.5 rounded-lg hover:bg-slate-900 shadow-xs transition active:scale-95 flex items-center gap-1.5"
+            title="Unduh cadangan data pelanggaran (JSON)"
+          >
+            <Download className="w-4 h-4" /> JSON
+          </button>
+          <button
             onClick={() => {
               setSummonsSelectedViolation(null);
               setSummonsSelectedStudentId(studentFilter || '');
               setIsSummonsModalOpen(true);
             }}
-            className="bg-amber-600 text-white text-xs font-bold px-3.5 py-3 rounded-lg hover:bg-amber-700 shadow transition active:scale-95 flex items-center gap-1.5"
+            className="bg-amber-600 text-white text-xs font-bold px-3.5 py-2.5 rounded-lg hover:bg-amber-700 shadow transition active:scale-95 flex items-center gap-1.5"
             title="Buka Generator Surat Panggilan Resmi Orang Tua / Wali Siswa"
           >
-            <MailWarning className="w-4 h-4" /> Buat Surat Panggilan
+            <MailWarning className="w-4 h-4" /> Surat Panggilan
           </button>
           {studentFilter && (
             <button
@@ -860,22 +1116,59 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
                   handlePrintStudentHistory(s.id, s.name);
                 }
               }}
-              className="bg-slate-900 text-white text-xs font-bold px-3.5 py-3 rounded-lg hover:bg-slate-800 shadow transition active:scale-95 flex items-center gap-1.5"
+              className="bg-slate-900 text-white text-xs font-bold px-3.5 py-2.5 rounded-lg hover:bg-slate-800 shadow transition active:scale-95 flex items-center gap-1.5"
               title="Cetak Buku Historis Pelanggaran untuk siswa yang difilter"
             >
-              <FileText className="w-4 h-4" /> Cetak Historis Siswa (PDF)
+              <FileText className="w-4 h-4" /> Historis PDF
             </button>
           )}
           <button
             onClick={() => handleOpenAddModal()}
-            className="bg-red-600 text-white text-xs font-bold px-4 py-3 rounded-lg hover:bg-red-700 shadow transition active:scale-95 flex items-center gap-1.5 self-start"
+            className="bg-red-600 text-white text-xs font-bold px-4 py-2.5 rounded-lg hover:bg-red-700 shadow transition active:scale-95 flex items-center gap-1.5 self-start"
           >
             <Plus className="w-4 h-4" /> Catat Pelanggaran Baru
           </button>
         </div>
       </div>
 
-      
+      {/* Workflow KPI Summary Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+          <span className="text-[11px] font-semibold text-slate-500">Total Kasus Tercatat</span>
+          <p className="text-2xl font-extrabold text-slate-900 tabular-nums mt-1">{violationStats.total}</p>
+        </div>
+        <div className="bg-rose-50/70 p-4 rounded-xl border border-rose-200 shadow-xs">
+          <span className="text-[11px] font-semibold text-rose-700">Status Baru (Perlu Tindak Lanjut)</span>
+          <p className="text-2xl font-extrabold text-rose-700 tabular-nums mt-1">{violationStats.baru}</p>
+        </div>
+        <div className="bg-amber-50/70 p-4 rounded-xl border border-amber-200 shadow-xs">
+          <span className="text-[11px] font-semibold text-amber-800">Dalam Pembinaan / BK</span>
+          <p className="text-2xl font-extrabold text-amber-800 tabular-nums mt-1">{violationStats.pembinaan}</p>
+        </div>
+        <div className="bg-emerald-50/70 p-4 rounded-xl border border-emerald-200 shadow-xs">
+          <span className="text-[11px] font-semibold text-emerald-700">Sanksi Selesai (Tuntas)</span>
+          <p className="text-2xl font-extrabold text-emerald-700 tabular-nums mt-1">{violationStats.selesai}</p>
+        </div>
+      </div>
+
+      {violationStats.needEscalationCount > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex items-center justify-between gap-3 flex-wrap text-xs">
+          <div className="flex items-center gap-2.5 text-amber-900">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              Terdapat <strong>{violationStats.needEscalationCount} kasus pelanggaran berat (Tingkat 3–5)</strong> yang belum dieskalasi ke Layanan Konseling &amp; BK.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLevelFilter('3')}
+            className="text-xs font-bold text-amber-900 bg-white hover:bg-amber-100 border border-amber-300 px-3 py-1.5 rounded-lg transition"
+          >
+            Tampilkan Kasus Berat
+          </button>
+        </div>
+      )}
+
       {/* Chart Section */}
       {viewMode === 'list' && monthlyData.length > 0 && (
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
@@ -901,21 +1194,21 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
       )}
 
       {/* Filter Bar */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row gap-3">
-        <div className="flex-1 relative">
+      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row gap-3 flex-wrap">
+        <div className="flex-1 min-w-[200px] relative">
           <Search className="w-4 h-4 absolute left-3 top-3.5 text-slate-400" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari nama siswa atau pelanggaran..."
+            placeholder="Cari nama siswa, pelanggaran, atau pelapor..."
             className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-10 pr-4 py-2.5 text-xs md:text-sm focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500"
           />
         </div>
         <select
           value={studentFilter}
           onChange={(e) => setStudentFilter(e.target.value)}
-          className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5 text-xs md:text-sm focus:outline-none focus:ring-2 focus:ring-red-500/20 max-w-[200px]"
+          className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5 text-xs md:text-sm focus:outline-none focus:ring-2 focus:ring-red-500/20 max-w-[210px]"
         >
           <option value="">Semua Siswa</option>
           {students.map((s) => (
@@ -929,12 +1222,23 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
           onChange={(e) => setLevelFilter(e.target.value)}
           className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5 text-xs md:text-sm focus:outline-none focus:ring-2 focus:ring-red-500/20"
         >
-          <option value="">Semua Tingkat Pelanggaran</option>
-          <option value="1">Tingkat 1 (Pelanggaran Ringan)</option>
-          <option value="2">Tingkat 2 (Pelanggaran Sedang)</option>
-          <option value="3">Tingkat 3 (Pelanggaran Berat)</option>
-          <option value="4">Tingkat 4 (Pelanggaran Sangat Berat)</option>
-          <option value="5">Tingkat 5 (Pelanggaran Luar Biasa)</option>
+          <option value="">Semua Tingkat</option>
+          <option value="1">Tingkat 1 (Ringan)</option>
+          <option value="2">Tingkat 2 (Sedang)</option>
+          <option value="3">Tingkat 3 (Berat)</option>
+          <option value="4">Tingkat 4 (Sangat Berat)</option>
+          <option value="5">Tingkat 5 (Luar Biasa)</option>
+        </select>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as '' | ViolationStatus)}
+          className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5 text-xs md:text-sm focus:outline-none focus:ring-2 focus:ring-red-500/20 font-semibold"
+        >
+          <option value="">Semua Status</option>
+          <option value="Baru">Baru</option>
+          <option value="Dalam Pembinaan">Dalam Pembinaan</option>
+          <option value="Sanksi Selesai">Sanksi Selesai</option>
+          <option value="Dibatalkan">Dibatalkan</option>
         </select>
       </div>
 
@@ -986,13 +1290,65 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
                       </span>
                     </p>
                   )}
-                  <p className="text-[10px] text-slate-400">
-                    Oleh: <span className="font-bold text-slate-600">{v.reporter}</span>
-                  </p>
+                  <div className="flex items-center gap-2 flex-wrap pt-1">
+                    <p className="text-[10px] text-slate-400">
+                      Pelapor: <span className="font-bold text-slate-600">{v.reporter}</span>
+                    </p>
+                    <select
+                      value={v.status || 'Baru'}
+                      onChange={(e) => handleUpdateViolationStatus(v, e.target.value as ViolationStatus)}
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md border cursor-pointer focus:outline-none ${
+                        (v.status || 'Baru') === 'Sanksi Selesai'
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : v.status === 'Dalam Pembinaan'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : v.status === 'Dibatalkan'
+                          ? 'bg-slate-100 text-slate-500 border-slate-200'
+                          : 'bg-rose-50 text-rose-700 border-rose-200'
+                      }`}
+                      title="Ubah status tindak lanjut sanksi"
+                    >
+                      <option value="Baru">Status: Baru</option>
+                      <option value="Dalam Pembinaan">Status: Dalam Pembinaan</option>
+                      <option value="Sanksi Selesai">Status: Sanksi Selesai</option>
+                      <option value="Dibatalkan">Status: Dibatalkan</option>
+                    </select>
+                    {v.resolvedBy && v.status === 'Sanksi Selesai' && (
+                      <span className="text-[10px] text-emerald-700 font-medium inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3" /> Tuntas oleh {v.resolvedBy}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-2 w-full md:w-auto justify-end border-t border-slate-100 md:border-none pt-3 md:pt-0 flex-wrap">
+                {onSaveCounseling && (
+                  <button
+                    type="button"
+                    onClick={() => handleEscalateToCounseling(v)}
+                    className={`flex-1 md:flex-initial text-xs font-bold px-3 py-2 rounded-lg active:scale-95 transition-all flex items-center justify-center gap-1.5 border ${
+                      v.escalatedToCounselingId
+                        ? 'text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border-indigo-200'
+                        : 'text-white bg-indigo-600 hover:bg-indigo-700 border-indigo-600'
+                    }`}
+                    title={
+                      v.escalatedToCounselingId
+                        ? 'Sudah dieskalasi ke BK — klik untuk buka tab Konseling BK'
+                        : 'Rujuk & buat kasus konseling BK otomatis dari pelanggaran ini'
+                    }
+                  >
+                    {v.escalatedToCounselingId ? (
+                      <>
+                        <ShieldCheck className="w-3.5 h-3.5" /> Terhubung BK
+                      </>
+                    ) : (
+                      <>
+                        <MessageSquare className="w-3.5 h-3.5" /> Eskalasi BK
+                      </>
+                    )}
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     setSummonsSelectedViolation(v);

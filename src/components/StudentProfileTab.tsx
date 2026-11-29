@@ -29,7 +29,16 @@ import {
   MailWarning,
   ArrowLeft,
   Camera,
-  Brain
+  Brain,
+  Download,
+  Upload,
+  Copy,
+  Database,
+  Code2,
+  Trash2,
+  Star,
+  ThumbsUp,
+  BookOpen
 } from 'lucide-react';
 import { FaceRegistrationModal } from './FaceRegistrationModal';
 import { removeCachedStudentDescriptor } from '../services/faceRecognitionService';
@@ -45,9 +54,22 @@ import {
   MenstruationRecord,
   AppConfig,
   ClassLevel,
-  PsychologicalAssessment
+  PsychologicalAssessment,
+  StudentProfileHistoryNote,
+  ProfileHistoryRecordCategory
 } from '../types';
-import { calculateStudentDisciplineScore, ROUTINE_TASKS } from '../services/storage';
+import {
+  calculateStudentDisciplineScore,
+  ROUTINE_TASKS,
+  loadStudentProfileNotes,
+  saveStudentProfileNotes,
+  saveViolations,
+  buildStudentProfileJSONArchive,
+  downloadStudentProfileHistoryJSON,
+  downloadAllStudentsProfileHistoryJSON,
+  getViolationTemplates,
+  autoSaveJSONSnapshot
+} from '../services/storage';
 import { formatDateIndonesian } from '../utils/dateFormatter';
 import {
   generateStudentCardPDF,
@@ -58,6 +80,7 @@ import {
   printSickLeavePDF,
   printLeavePassPDF,
   generateSingleStudentMenstruationCardPDF,
+  generateStudentComprehensiveProfileHistoryPDF,
   RAPOR_STRUCTURE
 } from '../services/pdfGenerator';
 import { ParentSummonsModal } from './ParentSummonsModal';
@@ -81,10 +104,98 @@ interface StudentProfileTabProps {
   onSaveStudent: (student: Student, isEdit: boolean) => void;
   onDeleteStudent?: (id: string) => void;
   onSaveJournal?: (journal: DailyJournal) => void;
+  profileNotes?: StudentProfileHistoryNote[];
+  onSaveProfileNote?: (note: StudentProfileHistoryNote, isEdit: boolean) => void;
+  onDeleteProfileNote?: (id: string) => void;
+  onSaveViolation?: (violation: Violation, isEdit?: boolean) => void;
+  onDeleteViolation?: (id: string) => void;
   onNavigateTab?: (tabId: string) => void;
-  onShowToast: (title: string, message: string, type?: 'success' | 'warning' | 'error') => void;
+  onShowToast: (title: string, message: string, type?: 'success' | 'warning' | 'error' | 'info') => void;
   onAskConfirm: (title: string, message: string) => Promise<boolean>;
 }
+
+const GOOD_PROFILE_QUICK_PRESETS: {
+  id: string;
+  label: string;
+  category: ProfileHistoryRecordCategory;
+  title: string;
+  description: string;
+  pointsBonus: number;
+  followUp: string;
+}[] = [
+  {
+    id: 'sholat_teladan',
+    label: '1. Teladan Sholat Berjamaah (+10)',
+    category: 'profil_baik',
+    title: 'Teladan Disiplin Ibadah & Sholat 5 Waktu Berjamaah',
+    description: 'Siswa selalu hadir paling awal di masjid/mushola asrama sebelum adzan, mengajak teman sekamar berjamaah, dan tertib mengikuti dzikir serta halaqah.',
+    pointsBonus: 10,
+    followUp: 'Diberikan apresiasi poin profil baik dan ditunjuk menjadi koordinator ibadah kamar.',
+  },
+  {
+    id: 'empati_menolong',
+    label: '2. Menolong Teman & Empati Tinggi (+10)',
+    category: 'profil_baik',
+    title: 'Kepedulian Sosial & Menolong Teman Sekamar yang Sakit/Kesulitan',
+    description: 'Menunjukkan sikap empati tinggi dengan merawat, mengambilkan makan dari dapur asrama, dan mendampingi teman sekamar yang sedang kurang sehat.',
+    pointsBonus: 10,
+    followUp: 'Pencatatan perilaku prososial teladan pada buku induk profil siswa.',
+  },
+  {
+    id: 'kamar_terbersih',
+    label: '3. Disiplin Piket & Kamar Rapi (+5)',
+    category: 'profil_baik',
+    title: 'Kemandirian ADL & Kebersihan Tempat Tidur / Loker Terbaik',
+    description: 'Tempat tidur, lipatan pakaian di lemari/loker, dan kebersihan lantai kamar selalu rapi setiap pemeriksaan pagi tanpa perlu diingatkan pengasuh.',
+    pointsBonus: 5,
+    followUp: 'Apresiasi bintang kebersihan kamar mingguan.',
+  },
+  {
+    id: 'prestasi_akademik',
+    label: '4. Prestasi Akademik / Vokasi (+15)',
+    category: 'prestasi',
+    title: 'Prestasi Unggul Kegiatan Belajar & Keterampilan Vokasional',
+    description: 'Menunjukkan ketekunan luar biasa saat jam belajar mandiri malam dan menghasilkan karya/capaian terbaik di kelas maupun praktik keterampilan Sekolah Rakyat.',
+    pointsBonus: 15,
+    followUp: 'Piagam apresiasi asrama dan rekomendasi pembinaan bakat lanjutan.',
+  },
+  {
+    id: 'kepemimpinan_asrama',
+    label: '5. Kepemimpinan & Penggerak Positif (+15)',
+    category: 'prestasi',
+    title: 'Kepemimpinan Positif & Menjaga Kerukunan Penghuni Asrama',
+    description: 'Berhasil memimpin kegiatan gotong royong dan menjadi penengah yang bijaksana serta santun saat ada perbedaan pendapat antar teman.',
+    pointsBonus: 15,
+    followUp: 'Dipercaya sebagai Ketua Kamar / Pengurus Organisasi Asrama.',
+  },
+  {
+    id: 'perubahan_positif',
+    label: '6. Perubahan Perilaku & Emosi Stabil (+10)',
+    category: 'perkembangan',
+    title: 'Kemajuan Signifikan Regulasi Emosi & Kepatuhan Tata Tertib',
+    description: 'Menunjukkan perubahan sikap yang sangat positif, lebih tenang, santun kepada wali asuh, dan konsisten mematuhi jam malam asrama.',
+    pointsBonus: 10,
+    followUp: 'Pemulihan skor integritas disiplin dan penguatan motivasi positif.',
+  },
+  {
+    id: 'catatan_wali_harian',
+    label: '7. Catatan Evaluasi Wali Asuh (+5)',
+    category: 'catatan_wali',
+    title: 'Evaluasi Harian Wali Asuh: Adaptasi & Kemandirian Baik',
+    description: 'Berdasarkan pemantauan wali asuh, kondisi fisik, mental, sosial, dan spiritual anak di asrama berjalan stabil, sehat, dan kooperatif.',
+    pointsBonus: 5,
+    followUp: 'Pendampingan rutin berkelanjutan oleh wali asuh.',
+  },
+  {
+    id: 'bantu_pengasuh',
+    label: '8. Inisiatif Membantu Pengasuh (+10)',
+    category: 'profil_baik',
+    title: 'Inisiatif Tinggi Membantu Kegiatan Dapur Umum & Logistik Asrama',
+    description: 'Dengan sukarela dan penuh tanggung jawab membantu wali asuh menata ruang makan bersama serta merapikan inventaris kegiatan asrama.',
+    pointsBonus: 10,
+    followUp: 'Pemberian apresiasi teladan kemandirian.',
+  },
+];
 
 export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
   students,
@@ -103,6 +214,11 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
   onBackToTable,
   onSaveStudent,
   onSaveJournal,
+  profileNotes: externalProfileNotes,
+  onSaveProfileNote,
+  onDeleteProfileNote,
+  onSaveViolation,
+  onDeleteViolation,
   onNavigateTab,
   onShowToast,
   onAskConfirm
@@ -127,8 +243,45 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
 
   // Active Sub-Tab
   const [activeSubTab, setActiveSubTab] = useState<
-    'overview' | 'violations' | 'checklist' | 'report-card' | 'counseling' | 'psychology' | 'medical' | 'leaves' | 'attendance'
+    'overview' | 'profile-json' | 'violations' | 'checklist' | 'report-card' | 'counseling' | 'psychology' | 'medical' | 'leaves' | 'attendance'
   >('overview');
+
+  // Local fallback state for profile notes & violations when not controlled externally
+  const [localProfileNotes, setLocalProfileNotes] = useState<StudentProfileHistoryNote[]>(() =>
+    loadStudentProfileNotes()
+  );
+  const [localViolationsOverride, setLocalViolationsOverride] = useState<Violation[] | null>(null);
+
+  const effectiveProfileNotes = externalProfileNotes ?? localProfileNotes;
+  const effectiveViolations = localViolationsOverride ?? violations;
+  useEffect(() => {
+    setLocalViolationsOverride(null);
+  }, [violations]);
+
+  // Inline Form State for Riwayat Profil Baik, Catatan & Pelanggaran (JSON)
+  const [historyInputMode, setHistoryInputMode] = useState<'good_note' | 'violation'>('good_note');
+  const [historyFilterType, setHistoryFilterType] = useState<'all' | 'good' | 'wali' | 'violation'>('all');
+  const [showRawJsonPreview, setShowRawJsonPreview] = useState<boolean>(false);
+
+  // Good Profile / Caretaker Note Form State
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [noteDate, setNoteDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [noteCategory, setNoteCategory] = useState<ProfileHistoryRecordCategory>('profil_baik');
+  const [noteTitle, setNoteTitle] = useState<string>('');
+  const [noteDescription, setNoteDescription] = useState<string>('');
+  const [notePointsBonus, setNotePointsBonus] = useState<number>(10);
+  const [noteFollowUp, setNoteFollowUp] = useState<string>('');
+  const [noteRecorderName, setNoteRecorderName] = useState<string>('');
+
+  // Inline Violation Form State
+  const [editingViolationId, setEditingViolationId] = useState<string | null>(null);
+  const [vDate, setVDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [vLevel, setVLevel] = useState<number>(1);
+  const [vText, setVText] = useState<string>('');
+  const [vSanction, setVSanction] = useState<string>('Teguran lisan & pembinaan wali asuh');
+  const [vNote, setVNote] = useState<string>('');
+  const [vReporter, setVReporter] = useState<string>('');
+  const jsonFileInputRef = React.useRef<HTMLInputElement>(null);
 
   // Quick Daily Checklist Form State
   const [isQuickChecklistOpen, setIsQuickChecklistOpen] = useState(false);
@@ -262,10 +415,17 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
   // Connected Student Data
   const studentViolations = useMemo(() => {
     if (!currentStudent) return [];
-    return violations
+    return effectiveViolations
       .filter((v) => String(v.studentId).trim() === String(currentStudent.id).trim())
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [violations, currentStudent]);
+  }, [effectiveViolations, currentStudent]);
+
+  const studentProfileNotes = useMemo(() => {
+    if (!currentStudent) return [];
+    return effectiveProfileNotes
+      .filter((n) => String(n.studentId).trim().toLowerCase() === String(currentStudent.id).trim().toLowerCase())
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  }, [effectiveProfileNotes, currentStudent]);
 
   const studentDisciplineScore = useMemo(() => {
     if (!currentStudent) {
@@ -273,13 +433,44 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
     }
     return calculateStudentDisciplineScore(
       currentStudent.id,
-      violations,
+      effectiveViolations,
       config,
       config.semester || 'Genap',
       config.academicYear || '2025/2026',
       currentStudent.name
     );
-  }, [currentStudent, violations, config]);
+  }, [currentStudent, effectiveViolations, config]);
+
+  const totalPositiveBonus = useMemo(() => {
+    return studentProfileNotes.reduce((sum, item) => sum + (Number(item.pointsBonus) || 0), 0);
+  }, [studentProfileNotes]);
+
+  const netGoodProfileScore = useMemo(() => {
+    return Math.min(100, Math.max(0, studentDisciplineScore.score + totalPositiveBonus));
+  }, [studentDisciplineScore.score, totalPositiveBonus]);
+
+  const currentStudentJSONArchive = useMemo(() => {
+    if (!currentStudent) return null;
+    return buildStudentProfileJSONArchive(
+      currentStudent,
+      effectiveViolations,
+      effectiveProfileNotes,
+      dailyJournals,
+      counseling,
+      medicalRecords,
+      leaves,
+      config
+    );
+  }, [
+    currentStudent,
+    effectiveViolations,
+    effectiveProfileNotes,
+    dailyJournals,
+    counseling,
+    medicalRecords,
+    leaves,
+    config,
+  ]);
 
   const studentJournals = useMemo(() => {
     if (!currentStudent) return [];
@@ -405,6 +596,272 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
     setChecklistNotes('');
     setQuickTaskStates({});
     onShowToast('Ceklist Disimpan', `Jurnal harian untuk ${currentStudent.name} berhasil dicatat.`, 'success');
+  };
+
+  // --- HANDLERS FOR RIWAYAT PROFIL BAIK, PELANGGARAN & CATATAN (JSON STORAGE) ---
+  const applyGoodProfileQuickPreset = (presetId: string) => {
+    const preset = GOOD_PROFILE_QUICK_PRESETS.find((p) => p.id === presetId);
+    if (!preset || !currentStudent) return;
+    setNoteCategory(preset.category);
+    setNoteTitle(preset.title);
+    setNoteDescription(preset.description);
+    setNotePointsBonus(preset.pointsBonus);
+    setNoteFollowUp(preset.followUp);
+    if (!noteRecorderName) {
+      setNoteRecorderName(currentStudent.caretaker || config.waliAsrama || 'Wali Asuh');
+    }
+    onShowToast('Auto-Fill Profil Baik', `Contoh catatan "${preset.label}" dimuat ke kolom form.`, 'info');
+  };
+
+  const handleSaveGoodProfileNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentStudent) return;
+    if (!noteTitle.trim() || !noteDescription.trim()) {
+      onShowToast('Kolom Belum Lengkap', 'Judul catatan dan uraian keterangan wajib diisi.', 'warning');
+      return;
+    }
+
+    const isEdit = !!editingNoteId;
+    const newNote: StudentProfileHistoryNote = {
+      id: editingNoteId || `PRF-NOTE-${Date.now()}`,
+      studentId: currentStudent.id,
+      studentName: currentStudent.name,
+      studentClass: currentStudent.class,
+      studentDorm: currentStudent.dorm,
+      date: noteDate || new Date().toISOString().split('T')[0],
+      time: new Date().toTimeString().slice(0, 5),
+      category: noteCategory,
+      title: noteTitle.trim(),
+      description: noteDescription.trim(),
+      pointsBonus: Number(notePointsBonus) || 0,
+      followUpOrAppreciation: noteFollowUp.trim() || 'Tercatat dalam arsip JSON portofolio siswa.',
+      recorderName: noteRecorderName.trim() || currentStudent.caretaker || config.waliAsrama || 'Wali Asuh',
+      semester: config.semester || 'Genap',
+      academicYear: config.academicYear || '2025/2026',
+      createdAt: new Date().toISOString(),
+    };
+
+    if (onSaveProfileNote) {
+      onSaveProfileNote(newNote, isEdit);
+    } else {
+      setLocalProfileNotes((prev) => {
+        const next = isEdit ? prev.map((n) => (n.id === newNote.id ? newNote : n)) : [newNote, ...prev];
+        saveStudentProfileNotes(next);
+        autoSaveJSONSnapshot();
+        return next;
+      });
+    }
+
+    setEditingNoteId(null);
+    setNoteTitle('');
+    setNoteDescription('');
+    setNoteFollowUp('');
+    onShowToast(
+      isEdit ? 'Catatan Profil Diperbarui' : 'Tersimpan ke JSON',
+      `Catatan profil baik "${newNote.title}" berhasil disimpan ke database JSON.`,
+      'success'
+    );
+  };
+
+  const handleEditGoodProfileNote = (note: StudentProfileHistoryNote) => {
+    setHistoryInputMode('good_note');
+    setEditingNoteId(note.id);
+    setNoteDate(note.date);
+    setNoteCategory(note.category);
+    setNoteTitle(note.title);
+    setNoteDescription(note.description);
+    setNotePointsBonus(note.pointsBonus ?? 10);
+    setNoteFollowUp(note.followUpOrAppreciation || '');
+    setNoteRecorderName(note.recorderName || '');
+    onShowToast('Mode Edit Catatan', `Memuat catatan "${note.title}" ke form inline.`, 'info');
+  };
+
+  const handleRemoveGoodProfileNote = async (note: StudentProfileHistoryNote) => {
+    const ok = await onAskConfirm(
+      'Hapus Catatan Profil?',
+      `Apakah Anda yakin ingin menghapus catatan "${note.title}" dari riwayat JSON siswa?`
+    );
+    if (!ok) return;
+    if (onDeleteProfileNote) {
+      onDeleteProfileNote(note.id);
+    } else {
+      setLocalProfileNotes((prev) => {
+        const next = prev.filter((n) => n.id !== note.id);
+        saveStudentProfileNotes(next);
+        autoSaveJSONSnapshot();
+        return next;
+      });
+    }
+    onShowToast('Catatan Dihapus', 'Catatan profil berhasil dihapus dari database JSON.', 'info');
+  };
+
+  const handleSaveInlineViolation = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentStudent) return;
+    if (!vText.trim()) {
+      onShowToast('Kolom Belum Lengkap', 'Bentuk pelanggaran wajib diisi.', 'warning');
+      return;
+    }
+
+    const isEdit = !!editingViolationId;
+    const newViolation: Violation = {
+      id: editingViolationId || `V-JSON-${Date.now()}`,
+      studentId: currentStudent.id,
+      studentName: currentStudent.name,
+      date: vDate || new Date().toISOString().split('T')[0],
+      level: vLevel,
+      violation: vText.trim(),
+      sanction: vSanction.trim() || 'Teguran lisan & pembinaan wali asuh',
+      note: vNote.trim() || 'Tercatat melalui riwayat profil terpadu.',
+      reporter: vReporter.trim() || currentStudent.caretaker || config.waliAsrama || 'Wali Asuh',
+      semester: config.semester || 'Genap',
+      academicYear: config.academicYear || '2025/2026',
+    };
+
+    if (onSaveViolation) {
+      onSaveViolation(newViolation, isEdit);
+    } else {
+      const next = isEdit
+        ? effectiveViolations.map((v) => (v.id === newViolation.id ? newViolation : v))
+        : [newViolation, ...effectiveViolations];
+      setLocalViolationsOverride(next);
+      saveViolations(next);
+      autoSaveJSONSnapshot();
+    }
+
+    setEditingViolationId(null);
+    setVText('');
+    setVNote('');
+    onShowToast(
+      isEdit ? 'Pelanggaran Diperbarui' : 'Pelanggaran Tersimpan di JSON',
+      `Catatan pelanggaran untuk ${currentStudent.name} berhasil disimpan ke JSON.`,
+      'success'
+    );
+  };
+
+  const handleEditInlineViolation = (v: Violation) => {
+    setHistoryInputMode('violation');
+    setEditingViolationId(v.id);
+    setVDate(v.date);
+    setVLevel(v.level);
+    setVText(v.violation);
+    setVSanction(v.sanction || '');
+    setVNote(v.note || '');
+    setVReporter(v.reporter || '');
+    onShowToast('Mode Edit Pelanggaran', `Memuat data pelanggaran "${v.violation}" ke form inline.`, 'info');
+  };
+
+  const handleRemoveInlineViolation = async (v: Violation) => {
+    const ok = await onAskConfirm(
+      'Hapus Catatan Pelanggaran?',
+      `Apakah Anda yakin ingin menghapus catatan pelanggaran "${v.violation}" dari riwayat JSON?`
+    );
+    if (!ok) return;
+    if (onDeleteViolation) {
+      onDeleteViolation(v.id);
+    } else {
+      const next = effectiveViolations.filter((item) => item.id !== v.id);
+      setLocalViolationsOverride(next);
+      saveViolations(next);
+      autoSaveJSONSnapshot();
+    }
+    onShowToast('Pelanggaran Dihapus', 'Data pelanggaran berhasil dihapus dari arsip JSON.', 'info');
+  };
+
+  const handleCopyStudentJSON = () => {
+    if (!currentStudentJSONArchive) return;
+    navigator.clipboard.writeText(JSON.stringify(currentStudentJSONArchive, null, 2));
+    onShowToast(
+      'JSON Disalin ke Clipboard',
+      `Data JSON riwayat profil & pelanggaran ${currentStudent?.name} berhasil disalin.`,
+      'success'
+    );
+  };
+
+  const handleImportProfileJSONFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const text = String(ev.target?.result || '');
+        const parsed = JSON.parse(text);
+
+        let importedNotes: StudentProfileHistoryNote[] = [];
+        let importedViolations: Violation[] = [];
+
+        // Support single student archive format, full all-students archive format, or full DB backup format
+        if (Array.isArray(parsed.profileHistoryNotes)) {
+          importedNotes = parsed.profileHistoryNotes;
+        } else if (Array.isArray(parsed.studentProfileNotes)) {
+          importedNotes = parsed.studentProfileNotes;
+        } else if (Array.isArray(parsed.studentProfiles)) {
+          parsed.studentProfiles.forEach((sp: any) => {
+            if (Array.isArray(sp.profileHistoryNotes)) {
+              importedNotes.push(...sp.profileHistoryNotes);
+            }
+            if (Array.isArray(sp.violations)) {
+              importedViolations.push(...sp.violations);
+            }
+          });
+        }
+
+        if (Array.isArray(parsed.violations)) {
+          importedViolations.push(...parsed.violations);
+        }
+
+        if (importedNotes.length === 0 && importedViolations.length === 0) {
+          onShowToast(
+            'File JSON Kosong / Tidak Sesuai',
+            'File JSON tidak berisi data profileHistoryNotes atau violations.',
+            'warning'
+          );
+          return;
+        }
+
+        // Merge notes by ID
+        if (importedNotes.length > 0) {
+          const mergedNotesMap = new Map<string, StudentProfileHistoryNote>();
+          effectiveProfileNotes.forEach((n) => mergedNotesMap.set(n.id, n));
+          importedNotes.forEach((n) => {
+            if (n && n.id) {
+              mergedNotesMap.set(n.id, n);
+              if (onSaveProfileNote) onSaveProfileNote(n, false);
+            }
+          });
+          const mergedNotes = Array.from(mergedNotesMap.values());
+          setLocalProfileNotes(mergedNotes);
+          saveStudentProfileNotes(mergedNotes);
+        }
+
+        // Merge violations by ID
+        if (importedViolations.length > 0) {
+          const mergedVMap = new Map<string, Violation>();
+          effectiveViolations.forEach((v) => mergedVMap.set(v.id, v));
+          importedViolations.forEach((v) => {
+            if (v && v.id) {
+              mergedVMap.set(v.id, v);
+              if (onSaveViolation) onSaveViolation(v, false);
+            }
+          });
+          const mergedViolations = Array.from(mergedVMap.values());
+          setLocalViolationsOverride(mergedViolations);
+          saveViolations(mergedViolations);
+        }
+
+        autoSaveJSONSnapshot();
+        onShowToast(
+          'Impor JSON Berhasil!',
+          `Berhasil memulihkan ${importedNotes.length} catatan profil & ${importedViolations.length} catatan pelanggaran dari file JSON.`,
+          'success'
+        );
+      } catch (err) {
+        onShowToast('Gagal Membaca JSON', 'Format file JSON tidak valid.', 'error');
+      } finally {
+        if (jsonFileInputRef.current) jsonFileInputRef.current.value = '';
+      }
+    };
+    reader.readAsText(file);
   };
 
   // Open Edit Modal
@@ -913,7 +1370,7 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-200">
             <button
               onClick={() => setActiveSubTab('overview')}
-              className={`px-4 py-2.5 text-xs font-bold rounded-xl transition-all whitespace-nowrap flex items-center gap-2 ${
+              className={`px-4 py-2.5 text-xs font-bold rounded-xl transition-all whitespace-nowrap flex items-center gap-2 cursor-pointer ${
                 activeSubTab === 'overview'
                   ? 'bg-slate-900 text-white shadow-sm'
                   : 'text-slate-600 hover:bg-slate-100'
@@ -923,8 +1380,19 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
             </button>
 
             <button
+              onClick={() => setActiveSubTab('profile-json')}
+              className={`px-4 py-2.5 text-xs font-bold rounded-xl transition-all whitespace-nowrap flex items-center gap-2 cursor-pointer ${
+                activeSubTab === 'profile-json'
+                  ? 'bg-emerald-700 text-white shadow-sm'
+                  : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" /> Riwayat Profil Baik, Pelanggaran & JSON ({studentProfileNotes.length + studentViolations.length})
+            </button>
+
+            <button
               onClick={() => setActiveSubTab('violations')}
-              className={`px-4 py-2.5 text-xs font-bold rounded-xl transition-all whitespace-nowrap flex items-center gap-2 ${
+              className={`px-4 py-2.5 text-xs font-bold rounded-xl transition-all whitespace-nowrap flex items-center gap-2 cursor-pointer ${
                 activeSubTab === 'violations'
                   ? 'bg-red-600 text-white shadow-sm'
                   : 'text-slate-600 hover:bg-slate-100'
@@ -1311,6 +1779,714 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
                     </div>
                   )}
 
+                  {/* Quick Snapshot: Riwayat Profil Baik & Arsip JSON */}
+                  <div className="bg-gradient-to-br from-emerald-900 via-slate-900 to-slate-900 text-white rounded-2xl p-5 border border-emerald-700/50 shadow-md space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Database className="w-4 h-4 text-emerald-400" />
+                        <h3 className="font-bold text-xs uppercase tracking-wider text-emerald-300">
+                          Riwayat Profil Baik & JSON
+                        </h3>
+                      </div>
+                      <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-full text-[10px] font-bold">
+                        Skor Akhir: {netGoodProfileScore}/100
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      Tersimpan <strong>{studentProfileNotes.length} Catatan Profil Baik/Wali Asuh</strong> (+{totalPositiveBonus} poin) & <strong>{studentViolations.length} Pelanggaran</strong> (-{studentDisciplineScore.totalDeducted} poin) di dalam format JSON.
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setActiveSubTab('profile-json')}
+                        className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Kelola Catatan & JSON
+                      </button>
+                      {currentStudentJSONArchive && (
+                        <button
+                          type="button"
+                          onClick={() => downloadStudentProfileHistoryJSON(currentStudentJSONArchive)}
+                          className="py-2 px-3 bg-white/10 hover:bg-white/20 text-white font-bold text-xs rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                          title="Unduh File JSON Profil Siswa"
+                        >
+                          <Download className="w-3.5 h-3.5 text-amber-400" /> JSON
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                </div>
+              </div>
+            )}
+
+            {/* === SUB-TAB 1B: RIWAYAT PROFIL BAIK, PELANGGARAN & CATATAN (ARSIP JSON) === */}
+            {activeSubTab === 'profile-json' && currentStudent && (
+              <div className="space-y-6">
+                {/* 1. Banner & JSON Storage Actions */}
+                <div className="bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 text-white rounded-3xl p-5 sm:p-6 border border-slate-700 shadow-lg space-y-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-black uppercase tracking-wider">
+                        <Database className="w-3.5 h-3.5" />
+                        Database Riwayat Profil Terpadu (Tersimpan Otomatis di JSON)
+                      </div>
+                      <h3 className="text-lg sm:text-xl font-black text-white">
+                        Riwayat Profil Baik, Catatan Wali Asuh & Pelanggaran • {currentStudent.name}
+                      </h3>
+                      <p className="text-xs text-slate-300 max-w-3xl leading-relaxed">
+                        Seluruh catatan perilaku baik/teladan, prestasi, evaluasi wali asuh, maupun pelanggaran disiplin siswa ini otomatis disimpan dalam struktur JSON. Anda dapat menambah catatan secara langsung di bawah ini, mencetak buku PDF, atau mengunduh/mengimpor file <code className="text-amber-300 font-mono">.json</code>.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {currentStudentJSONArchive && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => generateStudentComprehensiveProfileHistoryPDF(currentStudentJSONArchive, config)}
+                            className="px-3.5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs flex items-center gap-1.5 shadow transition cursor-pointer"
+                          >
+                            <Printer className="w-4 h-4" />
+                            <span>Cetak Buku Riwayat (PDF)</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => downloadStudentProfileHistoryJSON(currentStudentJSONArchive)}
+                            className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition cursor-pointer"
+                          >
+                            <Download className="w-4 h-4" />
+                            <span>Simpan JSON Siswa Ini</span>
+                          </button>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadAllStudentsProfileHistoryJSON(
+                            students,
+                            effectiveViolations,
+                            effectiveProfileNotes,
+                            dailyJournals,
+                            counseling,
+                            medicalRecords,
+                            leaves,
+                            config
+                          )
+                        }
+                        className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Download className="w-4 h-4 text-amber-400" />
+                        <span>JSON Semua Siswa</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => jsonFileInputRef.current?.click()}
+                        className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Upload className="w-4 h-4 text-emerald-300" />
+                        <span>Impor File JSON</span>
+                      </button>
+                      <input
+                        ref={jsonFileInputRef}
+                        type="file"
+                        accept=".json,application/json"
+                        onChange={handleImportProfileJSONFile}
+                        className="hidden"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => setShowRawJsonPreview((prev) => !prev)}
+                        className="px-3 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/30 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Code2 className="w-4 h-4" />
+                        <span>{showRawJsonPreview ? 'Tutup Kode JSON' : 'Lihat Struktur JSON'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Summary Metrics Strip */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                    <div className="bg-white/10 backdrop-blur-xs rounded-2xl p-3 border border-white/10">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-300 font-bold block">
+                        Skor Akhir Profil Baik
+                      </span>
+                      <span className="text-xl font-black text-emerald-400">
+                        {netGoodProfileScore} <span className="text-xs font-normal text-slate-300">/ 100</span>
+                      </span>
+                      <span className="text-[10px] text-slate-300 block mt-0.5">
+                        Dasar 100 - {studentDisciplineScore.totalDeducted} + {totalPositiveBonus} Bonus
+                      </span>
+                    </div>
+
+                    <div className="bg-white/10 backdrop-blur-xs rounded-2xl p-3 border border-white/10">
+                      <span className="text-[10px] uppercase tracking-wider text-emerald-300 font-bold block">
+                        Catatan Profil Baik & Wali
+                      </span>
+                      <span className="text-xl font-black text-white">
+                        {studentProfileNotes.length} <span className="text-xs font-normal text-slate-300">Catatan</span>
+                      </span>
+                      <span className="text-[10px] text-emerald-300 block mt-0.5">
+                        Total Apresiasi: +{totalPositiveBonus} Poin
+                      </span>
+                    </div>
+
+                    <div className="bg-white/10 backdrop-blur-xs rounded-2xl p-3 border border-white/10">
+                      <span className="text-[10px] uppercase tracking-wider text-rose-300 font-bold block">
+                        Riwayat Pelanggaran
+                      </span>
+                      <span className="text-xl font-black text-rose-400">
+                        {studentViolations.length} <span className="text-xs font-normal text-slate-300">Kasus</span>
+                      </span>
+                      <span className="text-[10px] text-rose-300 block mt-0.5">
+                        Pengurangan: -{studentDisciplineScore.totalDeducted} Poin
+                      </span>
+                    </div>
+
+                    <div className="bg-white/10 backdrop-blur-xs rounded-2xl p-3 border border-white/10">
+                      <span className="text-[10px] uppercase tracking-wider text-amber-300 font-bold block">
+                        Status Penyimpanan JSON
+                      </span>
+                      <span className="text-sm font-black text-amber-300 block mt-0.5">
+                        Aktif & Tersinkronisasi
+                      </span>
+                      <span className="text-[10px] text-slate-300 block mt-1">
+                        Total {effectiveProfileNotes.length + effectiveViolations.length} entri JSON sistem
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Collapsible Raw JSON Inspector */}
+                  {showRawJsonPreview && currentStudentJSONArchive && (
+                    <div className="bg-slate-950 rounded-2xl p-4 border border-slate-700 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-mono font-bold text-emerald-400 flex items-center gap-2">
+                          <Code2 className="w-4 h-4" />
+                          <span>Live JSON Data Preview ({currentStudent.name} - {currentStudent.id}.json)</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleCopyStudentJSON}
+                          className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Salin JSON</span>
+                        </button>
+                      </div>
+                      <pre className="text-[11px] font-mono text-slate-200 overflow-x-auto max-h-72 p-3 bg-slate-900/90 rounded-xl border border-slate-800">
+                        {JSON.stringify(currentStudentJSONArchive, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. INLINE FORM: INPUT CATATAN PROFIL BAIK / CATATAN WALI ASUH ATAU PELANGGARAN */}
+                <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                    <div>
+                      <h4 className="font-extrabold text-slate-900 text-sm sm:text-base flex items-center gap-2">
+                        <BookOpen className="w-5 h-5 text-emerald-600" />
+                        <span>Input Langsung Riwayat Profil Siswa (Otomatis Disimpan ke JSON)</span>
+                      </h4>
+                      <p className="text-xs text-slate-500">
+                        Pilih jenis pencatatan di bawah ini. Pengisian langsung pada halaman tanpa pop-up.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setHistoryInputMode('good_note')}
+                        className={`px-3 py-2 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                          historyInputMode === 'good_note'
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:bg-white'
+                        }`}
+                      >
+                        <ThumbsUp className="w-3.5 h-3.5" />
+                        <span>+ Catat Profil Baik / Catatan Wali</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHistoryInputMode('violation')}
+                        className={`px-3 py-2 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                          historyInputMode === 'violation'
+                            ? 'bg-red-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:bg-white'
+                        }`}
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>+ Catat Pelanggaran Disiplin</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {historyInputMode === 'good_note' ? (
+                    <form onSubmit={handleSaveGoodProfileNote} className="space-y-4">
+                      {/* Quick Auto-Fill Presets */}
+                      <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-black uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Quick Auto-Fill Contoh Catatan Profil Baik, Prestasi & Evaluasi Wali Asuh:</span>
+                          </span>
+                          {editingNoteId && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingNoteId(null);
+                                setNoteTitle('');
+                                setNoteDescription('');
+                                setNoteFollowUp('');
+                              }}
+                              className="text-[11px] font-bold text-red-600 hover:underline"
+                            >
+                              Batal Edit
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {GOOD_PROFILE_QUICK_PRESETS.map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => applyGoodProfileQuickPreset(preset.id)}
+                              className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-emerald-600 hover:text-white text-emerald-900 border border-emerald-200 text-[11px] font-bold transition shadow-2xs cursor-pointer"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Kategori Catatan Profil</label>
+                          <select
+                            value={noteCategory}
+                            onChange={(e) => setNoteCategory(e.target.value as ProfileHistoryRecordCategory)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-bold text-slate-800"
+                          >
+                            <option value="profil_baik">🌟 Profil Baik / Perilaku Teladan</option>
+                            <option value="prestasi">🏆 Prestasi & Penghargaan</option>
+                            <option value="catatan_wali">📋 Catatan Evaluasi Wali Asuh</option>
+                            <option value="perkembangan">📈 Perkembangan Karakter Positif</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Tanggal Pencatatan</label>
+                          <input
+                            type="date"
+                            value={noteDate}
+                            onChange={(e) => setNoteDate(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-medium"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Poin Bonus Apresiasi (+)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={notePointsBonus}
+                            onChange={(e) => setNotePointsBonus(Number(e.target.value))}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-bold text-emerald-700"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Nama Pencatat / Wali Asuh</label>
+                          <input
+                            type="text"
+                            value={noteRecorderName}
+                            onChange={(e) => setNoteRecorderName(e.target.value)}
+                            placeholder={currentStudent.caretaker || config.waliAsrama || 'Wali Asuh'}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-medium"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">
+                            Judul Perilaku Baik / Prestasi / Catatan Wali Asuh *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={noteTitle}
+                            onChange={(e) => setNoteTitle(e.target.value)}
+                            placeholder="Contoh: Teladan Sholat Berjamaah & Menolong Kawan Sekamar..."
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-semibold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">
+                            Bentuk Apresiasi / Rencana Tindak Lanjut (Opsional)
+                          </label>
+                          <input
+                            type="text"
+                            value={noteFollowUp}
+                            onChange={(e) => setNoteFollowUp(e.target.value)}
+                            placeholder="Contoh: Diberikan pujian saat apel malam & piagam bintang asrama..."
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Uraian Lengkap Catatan / Kronologi Perilaku Positif Siswa *
+                        </label>
+                        <textarea
+                          rows={3}
+                          required
+                          value={noteDescription}
+                          onChange={(e) => setNoteDescription(e.target.value)}
+                          placeholder="Tuliskan detail catatan perilaku baik, perkembangan karakter, atau catatan khusus wali asuh yang akan disimpan ke riwayat JSON..."
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-medium"
+                        />
+                      </div>
+
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="submit"
+                          className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-md transition flex items-center gap-2 cursor-pointer"
+                        >
+                          <Star className="w-4 h-4" />
+                          <span>{editingNoteId ? 'Simpan Perubahan Catatan ke JSON' : 'Simpan Catatan Profil Baik ke JSON'}</span>
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <form onSubmit={handleSaveInlineViolation} className="space-y-4">
+                      {/* Quick Violation Templates */}
+                      <div className="bg-red-50/70 border border-red-200 rounded-2xl p-3.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-black uppercase tracking-wider text-red-900">
+                            Pilih Cepat Template Pelanggaran Tingkat {vLevel}:
+                          </span>
+                          {editingViolationId && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingViolationId(null);
+                                setVText('');
+                                setVNote('');
+                              }}
+                              className="text-[11px] font-bold text-red-600 hover:underline"
+                            >
+                              Batal Edit
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(getViolationTemplates(config)[vLevel] || []).map((tpl, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => {
+                                setVText(tpl.text);
+                                setVSanction(tpl.sanction);
+                                setVNote(tpl.explanation);
+                              }}
+                              className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-red-600 hover:text-white text-red-900 border border-red-200 text-[11px] font-bold transition cursor-pointer"
+                            >
+                              {tpl.text}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Tingkat Pelanggaran</label>
+                          <select
+                            value={vLevel}
+                            onChange={(e) => setVLevel(Number(e.target.value))}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-bold text-red-700"
+                          >
+                            <option value={1}>Tingkat 1 (Ringan / -5 Poin)</option>
+                            <option value={2}>Tingkat 2 (Sedang / -10 Poin)</option>
+                            <option value={3}>Tingkat 3 (Berat / -25 Poin)</option>
+                            <option value={4}>Tingkat 4 (Sangat Berat / -50 Poin)</option>
+                            <option value={5}>Tingkat 5 (Kritis / -100 Poin)</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Tanggal Kejadian</label>
+                          <input
+                            type="date"
+                            value={vDate}
+                            onChange={(e) => setVDate(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Sanksi / Pembinaan</label>
+                          <input
+                            type="text"
+                            value={vSanction}
+                            onChange={(e) => setVSanction(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Pelapor / Wali Asuh</label>
+                          <input
+                            type="text"
+                            value={vReporter}
+                            onChange={(e) => setVReporter(e.target.value)}
+                            placeholder={currentStudent.caretaker || config.waliAsrama || 'Wali Asuh'}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Bentuk Pelanggaran *</label>
+                          <input
+                            type="text"
+                            required
+                            value={vText}
+                            onChange={(e) => setVText(e.target.value)}
+                            placeholder="Ketik bentuk pelanggaran tata tertib..."
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">Catatan Kronologi Singkat</label>
+                          <input
+                            type="text"
+                            value={vNote}
+                            onChange={(e) => setVNote(e.target.value)}
+                            placeholder="Keterangan waktu/tempat dan tindak lanjut..."
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          className="px-6 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black text-xs shadow-md transition flex items-center gap-2 cursor-pointer"
+                        >
+                          <AlertTriangle className="w-4 h-4" />
+                          <span>{editingViolationId ? 'Perbarui Data Pelanggaran di JSON' : 'Simpan Pelanggaran ke JSON'}</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+
+                {/* 3. UNIFIED TIMELINE: DAFTAR RIWAYAT PROFIL BAIK, CATATAN WALI ASUH & PELANGGARAN */}
+                <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                    <div>
+                      <h4 className="font-extrabold text-slate-900 text-base">
+                        Timeline Riwayat Profil Siswa Tersimpan ({studentProfileNotes.length + studentViolations.length} Rekaman JSON)
+                      </h4>
+                      <p className="text-xs text-slate-500">
+                        Menampilkan seluruh rekam jejak perilaku baik, prestasi, catatan wali asuh, dan pelanggaran siswa.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: 'all', label: `Semua (${studentProfileNotes.length + studentViolations.length})` },
+                          { id: 'good', label: `Profil Baik & Prestasi (${studentProfileNotes.filter((n) => n.category !== 'catatan_wali').length})` },
+                          { id: 'wali', label: `Catatan Wali (${studentProfileNotes.filter((n) => n.category === 'catatan_wali').length})` },
+                          { id: 'violation', label: `Pelanggaran (${studentViolations.length})` },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setHistoryFilterType(tab.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                            historyFilterType === tab.id
+                              ? 'bg-slate-900 text-white'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Good Profile Notes & Caretaker Notes List */}
+                  {(historyFilterType === 'all' || historyFilterType === 'good' || historyFilterType === 'wali') && (
+                    <div className="space-y-3">
+                      <h5 className="text-xs font-black uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
+                        <Star className="w-4 h-4 text-emerald-600" />
+                        <span>Catatan Profil Baik, Prestasi & Evaluasi Wali Asuh</span>
+                      </h5>
+
+                      {studentProfileNotes.filter((n) =>
+                        historyFilterType === 'good'
+                          ? n.category !== 'catatan_wali'
+                          : historyFilterType === 'wali'
+                          ? n.category === 'catatan_wali'
+                          : true
+                      ).length === 0 ? (
+                        <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500">
+                          Belum ada catatan profil baik / catatan wali asuh pada filter ini. Gunakan tombol Quick Auto-Fill di atas untuk menambahkan.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {studentProfileNotes
+                            .filter((n) =>
+                              historyFilterType === 'good'
+                                ? n.category !== 'catatan_wali'
+                                : historyFilterType === 'wali'
+                                ? n.category === 'catatan_wali'
+                                : true
+                            )
+                            .map((note) => (
+                              <div
+                                key={note.id}
+                                className="p-4 rounded-2xl bg-emerald-50/40 border border-emerald-200/80 flex flex-col justify-between gap-3 hover:shadow-xs transition"
+                              >
+                                <div className="space-y-2">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                      {note.category === 'profil_baik'
+                                        ? '🌟 Profil Baik'
+                                        : note.category === 'prestasi'
+                                        ? '🏆 Prestasi'
+                                        : note.category === 'catatan_wali'
+                                        ? '📋 Catatan Wali Asuh'
+                                        : '📈 Perkembangan'}
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                      {note.pointsBonus ? (
+                                        <span className="px-2 py-0.5 rounded-lg bg-emerald-600 text-white font-black text-[10px]">
+                                          +{note.pointsBonus} Poin
+                                        </span>
+                                      ) : null}
+                                      <span className="text-[11px] font-semibold text-slate-500">
+                                        {formatDateIndonesian(note.date, false)}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <h6 className="font-extrabold text-sm text-slate-900">{note.title}</h6>
+                                  <p className="text-xs text-slate-700 leading-relaxed bg-white p-2.5 rounded-xl border border-emerald-100">
+                                    {note.description}
+                                  </p>
+                                  {note.followUpOrAppreciation && (
+                                    <p className="text-[11px] text-emerald-800 font-medium">
+                                      <strong>Tindak Lanjut / Apresiasi:</strong> {note.followUpOrAppreciation}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="pt-2 border-t border-emerald-200/60 flex items-center justify-between text-[11px] text-slate-500">
+                                  <span>Pencatat: <strong className="text-slate-700">{note.recorderName}</strong></span>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleEditGoodProfileNote(note)}
+                                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Edit2 className="w-3 h-3" /> Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveGoodProfileNote(note)}
+                                      className="px-2.5 py-1 rounded-lg bg-white border border-red-200 hover:bg-red-50 text-red-600 font-bold flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" /> Hapus
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Violations List inside Unified View */}
+                  {(historyFilterType === 'all' || historyFilterType === 'violation') && (
+                    <div className="space-y-3 pt-3 border-t border-slate-100">
+                      <h5 className="text-xs font-black uppercase tracking-wider text-red-800 flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-red-600" />
+                        <span>Riwayat Pelanggaran Disiplin Tersimpan di JSON ({studentViolations.length})</span>
+                      </h5>
+
+                      {studentViolations.length === 0 ? (
+                        <div className="p-6 rounded-2xl bg-emerald-50/50 border border-emerald-200 text-center text-xs text-emerald-800 font-semibold">
+                          Siswa teladan! Tidak ada catatan pelanggaran tata tertib yang tercatat.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {studentViolations.map((v) => (
+                            <div
+                              key={v.id}
+                              className="p-4 rounded-2xl bg-red-50/40 border border-red-200/80 flex flex-col justify-between gap-3"
+                            >
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-red-100 text-red-800 border border-red-300">
+                                    Pelanggaran Tingkat {v.level}
+                                  </span>
+                                  <span className="text-[11px] font-semibold text-slate-500">
+                                    {formatDateIndonesian(v.date, false)}
+                                  </span>
+                                </div>
+                                <h6 className="font-extrabold text-sm text-slate-900">{v.violation}</h6>
+                                <p className="text-xs text-slate-700 bg-white p-2.5 rounded-xl border border-red-100">
+                                  <strong>Sanksi:</strong> {v.sanction || '-'}
+                                  {v.note ? ` — ${v.note}` : ''}
+                                </p>
+                              </div>
+
+                              <div className="pt-2 border-t border-red-200/60 flex items-center justify-between text-[11px] text-slate-500">
+                                <span>Pelapor: <strong className="text-slate-700">{v.reporter || 'Wali Asuh'}</strong></span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => generateViolationNoticePDF(v, currentStudent, config)}
+                                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Printer className="w-3 h-3 text-red-600" /> PDF
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEditInlineViolation(v)}
+                                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Edit2 className="w-3 h-3" /> Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveInlineViolation(v)}
+                                    className="px-2.5 py-1 rounded-lg bg-white border border-red-200 hover:bg-red-50 text-red-600 font-bold flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" /> Hapus
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

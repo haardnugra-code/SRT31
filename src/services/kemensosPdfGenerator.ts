@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
   AppConfig,
+  CustomPrintSignatoryConfig,
   KemensosFindingRecord,
   KemensosCaseRecord,
   KemensosMonevRecord,
@@ -9,9 +10,15 @@ import {
 } from '../types';
 
 /**
- * Add Official Header KOP for Kemensos Reports
+ * Add Official Header KOP for Kemensos Reports (Supports Custom Kop & Custom Title)
  */
-function addKemensosHeader(doc: jsPDF, config: AppConfig, titleText: string, subTitleText?: string) {
+function addKemensosHeader(
+  doc: jsPDF,
+  config: AppConfig,
+  titleText: string,
+  subTitleText?: string,
+  customPrint?: CustomPrintSignatoryConfig
+) {
   const pageWidth = doc.internal.pageSize.getWidth();
 
   // Logos if available
@@ -31,102 +38,254 @@ function addKemensosHeader(doc: jsPDF, config: AppConfig, titleText: string, sub
     }
   }
 
-  doc.setFont('Helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(30, 41, 59); // slate-800
-  doc.text('KEMENTERIAN SOSIAL REPUBLIK INDONESIA', pageWidth / 2, 14, { align: 'center' });
+  const kopLines = (
+    customPrint?.kopKiri ||
+    config.kopKiri ||
+    'KEMENTERIAN SOSIAL REPUBLIK INDONESIA\nPUSAT PENDIDIKAN, PELATIHAN, DAN PENGEMBANGAN PROFESI\nSEKOLAH RAKYAT TERINTEGRASI 31 PALEMBANG'
+  )
+    .split('\n')
+    .filter((l) => l.trim().length > 0);
 
-  doc.setFontSize(9);
-  doc.text('PUSAT PENDIDIKAN, PELATIHAN, DAN PENGEMBANGAN PROFESI', pageWidth / 2, 18.5, { align: 'center' });
+  const addrLines = (
+    customPrint?.kopKanan ||
+    config.kopKanan ||
+    'Jl. Komp Sosial Km 5 Sukabangun, Palembang, Sumatera Selatan'
+  )
+    .split('\n')
+    .filter((l) => l.trim().length > 0);
 
+  let textY = 13.5;
   doc.setFont('Helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(185, 28, 28); // red-700
-  doc.text('SEKOLAH RAKYAT TERINTEGRASI 31 PALEMBANG', pageWidth / 2, 23.5, { align: 'center' });
+  kopLines.forEach((line, idx) => {
+    if (idx === kopLines.length - 1) {
+      doc.setFontSize(10);
+      doc.setTextColor(185, 28, 28); // red-700
+    } else {
+      doc.setFontSize(idx === 0 ? 10 : 9);
+      doc.setTextColor(30, 41, 59); // slate-800
+    }
+    doc.text(line.trim(), pageWidth / 2, textY, { align: 'center' });
+    textY += 4.5;
+  });
 
   doc.setFont('Helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(100, 116, 139); // slate-500
-  doc.text('Jl. Komp Sosial Km 5 Sukabangun, Palembang, Sumatera Selatan', pageWidth / 2, 27.5, { align: 'center' });
+  addrLines.forEach((line) => {
+    doc.text(line.trim(), pageWidth / 2, textY - 0.5, { align: 'center' });
+    textY += 3.5;
+  });
+
+  const sepY = Math.max(30, textY + 0.5);
 
   // Double Line Separator
   doc.setLineWidth(1.2);
   doc.setDrawColor(30, 41, 59);
-  doc.line(14, 30, pageWidth - 14, 30);
+  doc.line(14, sepY, pageWidth - 14, sepY);
   doc.setLineWidth(0.4);
-  doc.line(14, 31.2, pageWidth - 14, 31.2);
+  doc.line(14, sepY + 1.2, pageWidth - 14, sepY + 1.2);
+
+  const bannerY = sepY + 4.5;
 
   // Document Title Banner
   doc.setFillColor(30, 41, 59);
-  doc.roundedRect(14, 35, pageWidth - 28, 8, 2, 2, 'F');
+  doc.roundedRect(14, bannerY, pageWidth - 28, 8, 2, 2, 'F');
+
+  const finalTitle = customPrint?.customTitle?.trim() ? customPrint.customTitle.trim() : titleText;
+  const finalSubTitle =
+    customPrint?.customSubtitle !== undefined ? customPrint.customSubtitle : subTitleText;
 
   doc.setFont('Helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setTextColor(255, 255, 255);
-  doc.text(titleText.toUpperCase(), pageWidth / 2, 40.5, { align: 'center' });
+  doc.text(finalTitle.toUpperCase(), pageWidth / 2, bannerY + 5.3, { align: 'center' });
 
-  if (subTitleText) {
+  if (finalSubTitle) {
     doc.setFontSize(8);
-    doc.setTextColor(148, 163, 184);
-    doc.text(subTitleText, pageWidth / 2, 46.5, { align: 'center' });
+    doc.setTextColor(100, 116, 139);
+    doc.text(finalSubTitle, pageWidth / 2, bannerY + 11.5, { align: 'center' });
+    return bannerY + 13.5;
   }
 
-  return 48; // Return start Y position for body content
+  return bannerY + 10; // Return start Y position for body content
 }
 
 /**
- * Add Standard Footer Signatures
+ * Add Customizable Footer Signatures (Supports 1, 2, or 3 Signatories)
  */
-function addKemensosFooter(doc: jsPDF, config: AppConfig, startY: number, authorName: string, authorRole = 'Wali Asuh Pendamping') {
+function addKemensosFooter(
+  doc: jsPDF,
+  config: AppConfig,
+  startY: number,
+  authorName: string,
+  authorRole = 'Wali Asuh Pendamping',
+  customPrint?: CustomPrintSignatoryConfig
+) {
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
 
-  let currentY = startY + 12;
-  if (currentY + 35 > pageHeight) {
+  const sigMode = customPrint?.signatureMode || 'dual';
+  const neededHeight = sigMode === 'triple' ? 68 : 38;
+
+  let currentY = startY + 8;
+  if (currentY + neededHeight > pageHeight - 10) {
     doc.addPage();
     currentY = 25;
   }
 
-  const todayStr = new Date().toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
+  // Optional Custom Note before signatures
+  if (customPrint?.customNote && customPrint.customNote.trim()) {
+    doc.setFont('Helvetica', 'italic');
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    const splitNote = doc.splitTextToSize(`Catatan Tambahan: ${customPrint.customNote.trim()}`, pageWidth - 28);
+    doc.text(splitNote, 14, currentY);
+    currentY += splitNote.length * 3.8 + 4;
+  }
+
+  const formattedDate = customPrint?.printDate
+    ? new Date(customPrint.printDate + 'T00:00:00').toLocaleDateString('id-ID', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      })
+    : new Date().toLocaleDateString('id-ID', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      });
+
+  const cityStr = customPrint?.city || config.printCity || 'Palembang';
+  const rightTopText = customPrint?.rightSignerLabel?.trim()
+    ? customPrint.rightSignerLabel.trim()
+    : `${cityStr}, ${formattedDate}`;
+  const rightRoleText = customPrint?.rightSignerTitle?.trim()
+    ? customPrint.rightSignerTitle.trim()
+    : authorRole;
+  const rightNameText = customPrint?.rightSignerName?.trim()
+    ? customPrint.rightSignerName.trim()
+    : authorName;
+  const rightNipText =
+    customPrint?.rightSignerNip !== undefined
+      ? customPrint.rightSignerNip
+      : config.defaultCaretakerNip || 'NIP/NPT: -';
 
   doc.setFont('Helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(30, 41, 59);
 
-  // Right Side - Author Signature
-  const rightX = pageWidth - 65;
-  doc.text(`Palembang, ${todayStr}`, rightX, currentY);
-  doc.text(authorRole, rightX, currentY + 4.5);
+  // Right Side - Author / Pencatat Signature
+  const rightX = pageWidth - 45;
+  doc.text(rightTopText, rightX, currentY, { align: 'center' });
+  doc.text(rightRoleText, rightX, currentY + 4.5, { align: 'center' });
 
   doc.setFont('Helvetica', 'bold');
-  doc.text(authorName, rightX, currentY + 24);
+  doc.text(rightNameText, rightX, currentY + 23, { align: 'center' });
   doc.setFont('Helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.text(`NIP/NPT: -`, rightX, currentY + 28);
+  if (rightNipText) {
+    doc.text(
+      rightNipText.startsWith('NIP') || rightNipText.startsWith('ID') ? rightNipText : `NIP/NPT: ${rightNipText}`,
+      rightX,
+      currentY + 27,
+      { align: 'center' }
+    );
+  }
 
-  // Left Side - Acknowledgement / Wali Asrama
-  const leftX = 14;
-  doc.text('Mengetahui,', leftX, currentY);
-  doc.text(config.waliAsramaTitle || 'Wali Asrama Mandiri', leftX, currentY + 4.5);
+  // Left Side - Acknowledgement / Wali Asrama (When dual or triple)
+  if (sigMode === 'dual' || sigMode === 'triple') {
+    const leftX = 45;
+    const leftTopText =
+      customPrint?.leftSignerLabel !== undefined ? customPrint.leftSignerLabel : 'Mengetahui,';
+    const leftRoleText =
+      customPrint?.leftSignerTitle || config.waliAsramaTitle || 'Wali Asrama Mandiri';
+    const leftNameText =
+      customPrint?.leftSignerName || config.waliAsrama || 'HISNUL HASHIN, SE';
+    const leftNipText =
+      customPrint?.leftSignerNip !== undefined
+        ? customPrint.leftSignerNip
+        : config.waliAsramaNip || 'NIP. 197406262025211027';
 
-  doc.setFont('Helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.text(config.waliAsrama || 'HISNUL HASHIN, SE', leftX, currentY + 24);
-  doc.setFont('Helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.text(config.waliAsramaNip || 'NIP. 197406262025211027', leftX, currentY + 28);
+    doc.setFont('Helvetica', 'normal');
+    doc.setFontSize(8.5);
+    if (leftTopText) {
+      doc.text(leftTopText, leftX, currentY, { align: 'center' });
+    }
+    doc.text(leftRoleText, leftX, currentY + 4.5, { align: 'center' });
+
+    doc.setFont('Helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.text(leftNameText, leftX, currentY + 23, { align: 'center' });
+    doc.setFont('Helvetica', 'normal');
+    doc.setFontSize(7.5);
+    if (leftNipText) {
+      doc.text(
+        leftNipText.startsWith('NIP') || leftNipText.startsWith('ID') ? leftNipText : `NIP. ${leftNipText}`,
+        leftX,
+        currentY + 27,
+        { align: 'center' }
+      );
+    }
+  }
+
+  // Center / Bottom - Approval / Kepala Sekolah (When triple)
+  if (sigMode === 'triple') {
+    const centerY = currentY + 34;
+    const centerX = pageWidth / 2;
+    const centerTopText =
+      customPrint?.centerSignerLabel !== undefined
+        ? customPrint.centerSignerLabel
+        : 'Menyetujui / Mengesahkan,';
+    const centerRoleText =
+      customPrint?.centerSignerTitle ||
+      config.kepalaSekolahTitle ||
+      'Kepala Sekolah Rakyat Terintegrasi 31';
+    const centerNameText =
+      customPrint?.centerSignerName || config.kepalaSekolah || 'YUNI ARSI, S.Pd';
+    const centerNipText =
+      customPrint?.centerSignerNip !== undefined
+        ? customPrint.centerSignerNip
+        : config.kepalaSekolahNip || 'NIP. 197206051999032002';
+
+    doc.setFont('Helvetica', 'normal');
+    doc.setFontSize(8.5);
+    if (centerTopText) {
+      doc.text(centerTopText, centerX, centerY, { align: 'center' });
+    }
+    doc.text(centerRoleText, centerX, centerY + 4.5, { align: 'center' });
+
+    doc.setFont('Helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.text(centerNameText, centerX, centerY + 22, { align: 'center' });
+    doc.setFont('Helvetica', 'normal');
+    doc.setFontSize(7.5);
+    if (centerNipText) {
+      doc.text(
+        centerNipText.startsWith('NIP') || centerNipText.startsWith('ID') ? centerNipText : `NIP. ${centerNipText}`,
+        centerX,
+        centerY + 26,
+        { align: 'center' }
+      );
+    }
+  }
 }
 
 /**
  * 1. FORMULIR PENCATATAN INFORMASI TEMUAN PESERTA DIDIK (Pages 24-25)
  */
-export function generateKemensosFindingPDF(record: KemensosFindingRecord, config: AppConfig) {
+export function generateKemensosFindingPDF(
+  record: KemensosFindingRecord,
+  config: AppConfig,
+  customPrint?: CustomPrintSignatoryConfig
+) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  let y = addKemensosHeader(doc, config, 'FORMULIR PENCATATAN INFORMASI TEMUAN PESERTA DIDIK', 'Modul 7 Kemensos 2026 - Pengasuhan Asrama Sekolah Rakyat');
+  let y = addKemensosHeader(
+    doc,
+    config,
+    'FORMULIR PENCATATAN INFORMASI TEMUAN PESERTA DIDIK',
+    'Modul 7 Kemensos 2026 - Pengasuhan Asrama Sekolah Rakyat',
+    customPrint
+  );
 
   y += 2;
 
@@ -189,7 +348,14 @@ export function generateKemensosFindingPDF(record: KemensosFindingRecord, config
     y = (doc as any).lastAutoTable.finalY + 3.5;
   });
 
-  addKemensosFooter(doc, config, y, record.caretakerName || config.waliAsrama || 'Wali Asuh Pendamping');
+  addKemensosFooter(
+    doc,
+    config,
+    y,
+    record.caretakerName || config.waliAsrama || 'Wali Asuh Pendamping',
+    'Wali Asuh Pendamping',
+    customPrint
+  );
 
   doc.save(`Form_Temuan_Peserta_Didik_${record.studentName || record.id}.pdf`);
 }
@@ -197,9 +363,19 @@ export function generateKemensosFindingPDF(record: KemensosFindingRecord, config
 /**
  * 2. CATATAN PENANGANAN KASUS ANAK SEKOLAH RAKYAT (Pages 13-17) - Lampiran 7
  */
-export function generateKemensosCasePDF(record: KemensosCaseRecord, config: AppConfig) {
+export function generateKemensosCasePDF(
+  record: KemensosCaseRecord,
+  config: AppConfig,
+  customPrint?: CustomPrintSignatoryConfig
+) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  let y = addKemensosHeader(doc, config, 'LAMPIRAN 7: CATATAN PENANGANAN KASUS ANAK', 'Modul 7 Kemensos 2026 - Formulir Penanganan Kasus');
+  let y = addKemensosHeader(
+    doc,
+    config,
+    'LAMPIRAN 7: CATATAN PENANGANAN KASUS ANAK',
+    'Modul 7 Kemensos 2026 - Formulir Penanganan Kasus',
+    customPrint
+  );
 
   y += 2;
 
@@ -341,7 +517,14 @@ export function generateKemensosCasePDF(record: KemensosCaseRecord, config: AppC
 
   y = (doc as any).lastAutoTable.finalY + 4;
 
-  addKemensosFooter(doc, config, y, record.caretakerName || config.waliAsrama || 'Wali Asuh Pendamping');
+  addKemensosFooter(
+    doc,
+    config,
+    y,
+    record.caretakerName || config.waliAsrama || 'Wali Asuh Pendamping',
+    'Wali Asuh Pendamping',
+    customPrint
+  );
 
   doc.save(`Catatan_Penanganan_Kasus_${record.studentName || record.id}.pdf`);
 }
@@ -349,9 +532,19 @@ export function generateKemensosCasePDF(record: KemensosCaseRecord, config: AppC
 /**
  * 3. MONITORING PERKEMBANGAN ANAK ASUH (Pages 18-21) - Lampiran 4
  */
-export function generateKemensosMonevPDF(record: KemensosMonevRecord, config: AppConfig) {
+export function generateKemensosMonevPDF(
+  record: KemensosMonevRecord,
+  config: AppConfig,
+  customPrint?: CustomPrintSignatoryConfig
+) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  let y = addKemensosHeader(doc, config, 'LAMPIRAN 4: MONITORING PERKEMBANGAN ANAK ASUH', 'Modul 7 Kemensos 2026 - Lembar Assessment 59 Indikator');
+  let y = addKemensosHeader(
+    doc,
+    config,
+    'LAMPIRAN 4: MONITORING PERKEMBANGAN ANAK ASUH',
+    'Modul 7 Kemensos 2026 - Lembar Assessment 59 Indikator',
+    customPrint
+  );
 
   y += 2;
 
@@ -502,7 +695,14 @@ export function generateKemensosMonevPDF(record: KemensosMonevRecord, config: Ap
 
   y = (doc as any).lastAutoTable.finalY + 4;
 
-  addKemensosFooter(doc, config, y, record.caretakerName || config.waliAsrama || 'Wali Asuh Pendamping');
+  addKemensosFooter(
+    doc,
+    config,
+    y,
+    record.caretakerName || config.waliAsrama || 'Wali Asuh Pendamping',
+    'Wali Asuh Pendamping',
+    customPrint
+  );
 
   doc.save(`Monev_Perkembangan_${record.studentName || record.studentId}.pdf`);
 }
@@ -510,9 +710,19 @@ export function generateKemensosMonevPDF(record: KemensosMonevRecord, config: Ap
 /**
  * 4. RAPID ASSESSMENT FORM (Pages 22-23) - Lampiran 3
  */
-export function generateKemensosRapidAssessmentPDF(record: KemensosRapidAssessmentRecord, config: AppConfig) {
+export function generateKemensosRapidAssessmentPDF(
+  record: KemensosRapidAssessmentRecord,
+  config: AppConfig,
+  customPrint?: CustomPrintSignatoryConfig
+) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  let y = addKemensosHeader(doc, config, 'LAMPIRAN 3: FORMULIR MENDATA / MENGKAJI CEPAT', 'Rapid Assessment Form Pekerja Sosial & Wali Asuh');
+  let y = addKemensosHeader(
+    doc,
+    config,
+    'LAMPIRAN 3: FORMULIR MENDATA / MENGKAJI CEPAT',
+    'Rapid Assessment Form Pekerja Sosial & Wali Asuh',
+    customPrint
+  );
 
   y += 2;
 
@@ -608,7 +818,14 @@ export function generateKemensosRapidAssessmentPDF(record: KemensosRapidAssessme
 
   y = (doc as any).lastAutoTable.finalY + 4;
 
-  addKemensosFooter(doc, config, y, record.peksosName || 'Pekerja Sosial Bertugas', 'Pekerja Sosial / Wali Asuh');
+  addKemensosFooter(
+    doc,
+    config,
+    y,
+    record.peksosName || 'Pekerja Sosial Bertugas',
+    'Pekerja Sosial / Wali Asuh',
+    customPrint
+  );
 
   doc.save(`Rapid_Assessment_${record.clientName || record.id}.pdf`);
 }

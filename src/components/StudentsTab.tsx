@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Plus,
   Search,
@@ -18,9 +18,25 @@ import {
   User,
   Users,
   Camera,
-  Zap
+  Zap,
+  FileSpreadsheet,
+  Upload,
+  Download,
+  Save,
+  History,
+  ChevronDown,
+  FileJson,
+  Check
 } from 'lucide-react';
 import { FaceRegistrationModal } from './FaceRegistrationModal';
+import { StudentExcelImportModal } from './StudentExcelImportModal';
+import { StudentDatabaseLogTab } from './StudentDatabaseLogTab';
+import {
+  downloadStudentExcelTemplate,
+  exportCurrentStudentsToExcel,
+  exportStudentsToCSV,
+  exportStudentsToJSON
+} from '../utils/studentExcel';
 import { removeCachedStudentDescriptor } from '../services/faceRecognitionService';
 import {
   Student,
@@ -33,7 +49,8 @@ import {
   MedicalRecord,
   Leave,
   PrayerAttendance,
-  ConnectingJournal
+  ConnectingJournal,
+  StudentDatabaseLog
 } from '../types';
 import { calculateStudentDisciplineScore } from '../services/storage';
 import { formatDateIndonesian } from '../utils/dateFormatter';
@@ -57,10 +74,26 @@ interface StudentsTabProps {
   medicalRecords?: MedicalRecord[];
   leaves?: Leave[];
   prayerAttendance?: PrayerAttendance[];
-  initialSubView?: 'table' | 'profile';
+  initialSubView?: 'table' | 'profile' | 'logs';
   initialStudentId?: string;
+  studentDbLogs?: StudentDatabaseLog[];
+  lastSavedAt?: string | null;
   onSaveStudent: (student: Student, isEdit: boolean) => void;
   onDeleteStudent: (id: string) => void;
+  onBulkImportStudents?: (
+    students: Student[],
+    mode: 'replace' | 'merge',
+    detectedDorms?: string[],
+    meta?: { fileName?: string; isUndo?: boolean }
+  ) => void;
+  onSaveStudentDatabase?: (note?: string) => void;
+  onRecordStudentExportLog?: (info: {
+    format: 'XLSX' | 'CSV' | 'JSON';
+    fileName: string;
+    count: number;
+    scopeLabel?: string;
+  }) => void;
+  onClearStudentDbLogs?: () => void;
   onSaveJournal?: (journal: DailyJournal) => void;
   onNavigateTab?: (tabId: string) => void;
   onOpenViolationForStudent?: (studentId: string) => void;
@@ -84,8 +117,14 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
   prayerAttendance,
   initialSubView = 'table',
   initialStudentId,
+  studentDbLogs = [],
+  lastSavedAt = null,
   onSaveStudent,
   onDeleteStudent,
+  onBulkImportStudents,
+  onSaveStudentDatabase,
+  onRecordStudentExportLog,
+  onClearStudentDbLogs,
   onSaveJournal,
   onNavigateTab,
   onOpenViolationForStudent,
@@ -96,10 +135,28 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
   onShowToast,
   onAskConfirm
 }) => {
-  const [activeSubView, setActiveSubView] = useState<'table' | 'profile'>(initialSubView);
+  const [activeSubView, setActiveSubView] = useState<'table' | 'profile' | 'logs'>(initialSubView);
+  const [isExcelImportModalOpen, setIsExcelImportModalOpen] = useState<boolean>(false);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState<boolean>(false);
+  const [justSavedFeedback, setJustSavedFeedback] = useState<boolean>(false);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
   const [selectedProfileStudentId, setSelectedProfileStudentId] = useState<string>(
     initialStudentId || students[0]?.id || ''
   );
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(event.target as Node)) {
+        setIsExportMenuOpen(false);
+      }
+    };
+    if (isExportMenuOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isExportMenuOpen]);
 
   useEffect(() => {
     if (initialStudentId) {
@@ -464,18 +521,68 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
     );
   }, [selectedStudentForHistory, violations, config]);
 
+  const handleTriggerSaveDatabase = () => {
+    if (onSaveStudentDatabase) {
+      onSaveStudentDatabase();
+      setJustSavedFeedback(true);
+      setTimeout(() => setJustSavedFeedback(false), 2400);
+    }
+  };
+
+  const handleExportStudents = (
+    format: 'XLSX' | 'CSV' | 'JSON',
+    targetList: Student[],
+    scopeLabel: string
+  ) => {
+    setIsExportMenuOpen(false);
+    if (targetList.length === 0) {
+      onShowToast('Belum Ada Data', 'Tidak ada data siswa yang dapat diekspor.', 'warning');
+      return;
+    }
+
+    const result =
+      format === 'XLSX'
+        ? exportCurrentStudentsToExcel(targetList, scopeLabel)
+        : format === 'CSV'
+        ? exportStudentsToCSV(targetList, scopeLabel)
+        : exportStudentsToJSON(targetList, config, scopeLabel);
+
+    if (onRecordStudentExportLog) {
+      onRecordStudentExportLog({
+        format: result.format,
+        fileName: result.fileName,
+        count: result.count,
+        scopeLabel
+      });
+    }
+
+    onShowToast(
+      `Export ${result.format} Berhasil`,
+      `${result.count} data siswa (${scopeLabel}) berhasil diunduh ke ${result.fileName} & tercatat di Log.`,
+      'success'
+    );
+  };
+
+  const latestLog = studentDbLogs[0] || null;
+  const hasActiveFilterOrSelection =
+    selectedStudentIds.length > 0 ||
+    searchQuery.trim() !== '' ||
+    classFilter !== '' ||
+    dormFilter !== '' ||
+    faceFilter !== 'all';
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Mode Sub-Tab Switcher: Data Siswa & Profil Siswa */}
-      <div className="no-print bg-white p-2.5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2">
+      {/* Mode Sub-Tab Switcher: Data Siswa, Profil Siswa & Log Database */}
+      <div className="no-print bg-white dark:bg-[#19191E] p-2.5 rounded-2xl border border-slate-200 dark:border-white/10 shadow-sm flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
             onClick={() => setActiveSubView('table')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs transition-all ${
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold text-xs transition-all cursor-pointer ${
               activeSubView === 'table'
-                ? 'bg-slate-900 text-white shadow-md'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                ? 'bg-slate-900 text-white dark:bg-white dark:text-[#111111] shadow-sm'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-white/[0.06] dark:text-zinc-300 dark:hover:bg-white/12'
             }`}
           >
             <Users className="w-4 h-4 text-amber-400" /> Data & Induk Siswa ({students.length})
@@ -483,23 +590,182 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
           <button
             type="button"
             onClick={() => setActiveSubView('profile')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs transition-all ${
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold text-xs transition-all cursor-pointer ${
               activeSubView === 'profile'
-                ? 'bg-red-600 text-white shadow-md'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                ? 'bg-red-600 text-white shadow-sm'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-white/[0.06] dark:text-zinc-300 dark:hover:bg-white/12'
             }`}
           >
-            <UserCheck className="w-4 h-4 text-white" /> Profil & Portofolio Siswa Terpadu
+            <UserCheck className="w-4 h-4" /> Profil & Portofolio
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubView('logs')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+              activeSubView === 'logs'
+                ? 'bg-slate-900 text-white dark:bg-white dark:text-[#111111] shadow-sm'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-white/[0.06] dark:text-zinc-300 dark:hover:bg-white/12'
+            }`}
+          >
+            <History className="w-4 h-4" /> Log Database ({studentDbLogs.length})
           </button>
         </div>
 
         {activeSubView === 'table' && (
-          <button
-            onClick={handleOpenAddModal}
-            className="bg-red-600 text-white text-xs font-bold px-4 py-2 rounded-xl hover:bg-red-700 shadow transition active:scale-95 flex items-center gap-1.5 ml-auto"
-          >
-            <Plus className="w-4 h-4" /> Registrasi Siswa Baru
-          </button>
+          <div className="flex items-center gap-2 flex-wrap ml-auto">
+            {/* Explicit Save Database Button */}
+            {onSaveStudentDatabase && (
+              <button
+                type="button"
+                onClick={handleTriggerSaveDatabase}
+                className={`text-xs font-bold px-3.5 py-2 rounded-xl transition active:scale-95 flex items-center gap-1.5 cursor-pointer border ${
+                  justSavedFeedback
+                    ? 'bg-lime-500 text-[#111111] border-lime-500'
+                    : 'bg-[#111111] hover:bg-zinc-800 text-white border-[#111111] dark:bg-white dark:text-[#111111] dark:hover:bg-zinc-200 dark:border-white'
+                }`}
+                title="Simpan database siswa sekarang ke penyimpanan lokal, snapshot JSON, dan cloud"
+              >
+                {justSavedFeedback ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    <span>Tersimpan</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" />
+                    <span>Simpan Data</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {/* Export Database Dropdown (Excel / CSV / JSON / Template) */}
+            <div className="relative" ref={exportMenuRef}>
+              <button
+                type="button"
+                onClick={() => setIsExportMenuOpen((prev) => !prev)}
+                className="bg-white dark:bg-white/[0.06] hover:bg-slate-50 dark:hover:bg-white/12 text-slate-800 dark:text-white border border-slate-200 dark:border-white/12 text-xs font-bold px-3.5 py-2 rounded-xl transition active:scale-95 flex items-center gap-1.5 cursor-pointer"
+                title="Export database siswa ke Excel, CSV, JSON atau unduh template"
+              >
+                <Download className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Export DB</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+
+              {isExportMenuOpen && (
+                <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-white/12 shadow-xl py-1.5 z-40">
+                  <div className="px-3 py-1.5 border-b border-slate-100 dark:border-white/8">
+                    <p className="text-[11px] font-bold text-slate-800 dark:text-white">
+                      Export Database Siswa ({students.length})
+                    </p>
+                    <p className="text-[10px] text-slate-400">
+                      Setiap ekspor otomatis dicatat di Log Database
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExportStudents('XLSX', students, 'Semua_Siswa')}
+                    className="w-full px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-white/[0.06] flex items-center gap-2.5 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-semibold">Export Excel (.xlsx)</p>
+                      <p className="text-[10px] text-slate-400">Lengkap + lembar ringkasan</p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExportStudents('CSV', students, 'Semua_Siswa')}
+                    className="w-full px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-white/[0.06] flex items-center gap-2.5 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-semibold">Export CSV (.csv)</p>
+                      <p className="text-[10px] text-slate-400">Format tabel ringan universal</p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExportStudents('JSON', students, 'Semua_Siswa')}
+                    className="w-full px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-white/[0.06] flex items-center gap-2.5 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                  >
+                    <FileJson className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-semibold">Export Arsip JSON (.json)</p>
+                      <p className="text-[10px] text-slate-400">Backup struktur data penuh</p>
+                    </div>
+                  </button>
+
+                  {hasActiveFilterOrSelection && (
+                    <div className="border-t border-slate-100 dark:border-white/8 mt-1 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleExportStudents(
+                            'XLSX',
+                            selectedStudentsToPrint,
+                            selectedStudentIds.length > 0 ? 'Siswa_Terpilih' : 'Hasil_Filter'
+                          )
+                        }
+                        className="w-full px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-white/[0.06] flex items-center gap-2.5 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                      >
+                        <FileSpreadsheet className="w-4 h-4 text-amber-600 shrink-0" />
+                        <div className="min-w-0">
+                          <p className="font-semibold">
+                            Export {selectedStudentIds.length > 0 ? 'Terpilih' : 'Terfilter'} ({selectedStudentsToPrint.length})
+                          </p>
+                          <p className="text-[10px] text-slate-400">Hanya siswa yang tampil/dicentang</p>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="border-t border-slate-100 dark:border-white/8 mt-1 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsExportMenuOpen(false);
+                        downloadStudentExcelTemplate(config);
+                        onShowToast(
+                          'Template Excel Diunduh',
+                          'File Template_Database_Siswa_Sekolah_Rakyat.xlsx berhasil diunduh.',
+                          'success'
+                        );
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-white/[0.06] flex items-center gap-2.5 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4 text-slate-500 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="font-semibold">Download Template Excel</p>
+                        <p className="text-[10px] text-slate-400">Format kosong + panduan isi</p>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsExcelImportModalOpen(true)}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow transition active:scale-95 flex items-center gap-1.5 cursor-pointer"
+              title="Upload file Excel (.xlsx/.xls/.csv) untuk langsung membuat database siswa baru"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Import Excel</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenAddModal}
+              className="bg-slate-900 text-white text-xs font-bold px-3.5 py-2 rounded-xl hover:bg-slate-800 shadow transition active:scale-95 flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> Registrasi Siswa
+            </button>
+          </div>
         )}
       </div>
 
@@ -523,8 +789,56 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
           onShowToast={onShowToast}
           onAskConfirm={onAskConfirm}
         />
+      ) : activeSubView === 'logs' ? (
+        <StudentDatabaseLogTab
+          logs={studentDbLogs}
+          studentCount={students.length}
+          lastSavedAt={lastSavedAt}
+          onSaveDatabaseNow={handleTriggerSaveDatabase}
+          onClearLogs={() => onClearStudentDbLogs && onClearStudentDbLogs()}
+          onBackToTable={() => setActiveSubView('table')}
+          onShowToast={onShowToast}
+          onAskConfirm={onAskConfirm}
+        />
       ) : (
         <>
+          {/* Compact Database Status & Latest Log Strip */}
+          <div className="no-print bg-[#F7F7F9] dark:bg-white/[0.04] border border-[#ECECF0] dark:border-white/10 rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2.5 min-w-0 text-zinc-600 dark:text-zinc-300">
+              <History className="w-4 h-4 text-zinc-400 shrink-0" />
+              {latestLog ? (
+                <p className="truncate">
+                  <span className="font-semibold text-[#111111] dark:text-white">
+                    Log Terakhir:
+                  </span>{' '}
+                  {latestLog.title}
+                  <span className="text-zinc-400">
+                    {' '}·{' '}
+                    {new Date(latestLog.timestamp).toLocaleString('id-ID', {
+                      day: '2-digit',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    })}
+                  </span>
+                </p>
+              ) : (
+                <p className="truncate text-zinc-500 dark:text-zinc-400">
+                  {lastSavedAt
+                    ? `Terakhir disimpan: ${new Date(lastSavedAt).toLocaleString('id-ID')}`
+                    : 'Tekan "Simpan Data" atau "Export DB" untuk menyimpan snapshot & mencatat log aktivitas.'}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveSubView('logs')}
+              className="text-xs font-semibold text-[#111111] dark:text-white hover:underline shrink-0 self-start sm:self-auto cursor-pointer"
+            >
+              Lihat Semua Log ({studentDbLogs.length}) →
+            </button>
+          </div>
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
               <h2 className="text-lg md:text-xl font-bold text-slate-900">
@@ -1593,6 +1907,19 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
               onShowToast('Face ID Dihapus', `Data biometrik wajah ${target.name} berhasil dihapus.`, 'info');
             }
           }}
+          onShowToast={onShowToast}
+        />
+      )}
+
+      {/* Excel Auto-Database Import & Template Modal */}
+      {onBulkImportStudents && (
+        <StudentExcelImportModal
+          isOpen={isExcelImportModalOpen}
+          onClose={() => setIsExcelImportModalOpen(false)}
+          currentStudents={students}
+          config={config}
+          onBulkImportStudents={onBulkImportStudents}
+          onRecordExportLog={onRecordStudentExportLog}
           onShowToast={onShowToast}
         />
       )}

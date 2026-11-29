@@ -34,6 +34,8 @@ export interface ViolationTemplate {
   sanction: string;
 }
 
+export type ViolationStatus = 'Baru' | 'Dalam Pembinaan' | 'Sanksi Selesai' | 'Dibatalkan';
+
 export interface Violation {
   id: string;
   studentId: string;
@@ -47,6 +49,10 @@ export interface Violation {
   photo?: string; // compressed base64 or URL
   semester?: 'Ganjil' | 'Genap';
   academicYear?: string;
+  status?: ViolationStatus;
+  resolvedAt?: string;
+  resolvedBy?: string;
+  escalatedToCounselingId?: string;
 }
 
 export type CounselingField =
@@ -261,7 +267,7 @@ export interface PrayerAttendance {
   sessionCategory?: 'Sholat' | 'Makan' | 'Kegiatan';
   date: string; // YYYY-MM-DD
   timestamp: string; // HH:mm:ss
-  status: 'Hadir' | 'Izin Sakit' | 'Izin Pulang' | 'Terlambat' | 'Alpa / Tanpa Keterangan';
+  status: 'Hadir' | 'Izin Sakit' | 'Izin Pulang' | 'Udzur Syar\'i / Haid' | 'Terlambat' | 'Alpa / Tanpa Keterangan';
   method?: 'Face' | 'QR' | 'RFID' | 'Manual';
   confidence?: number; // Face recognition confidence % (e.g. 96)
   photo?: string;
@@ -310,6 +316,32 @@ export interface ViolationTemplateItem {
   sanction: string;
 }
 
+export interface CustomPrintSignatoryConfig {
+  kopKiri?: string;
+  kopKanan?: string;
+  city?: string;
+  printDate?: string;
+  customTitle?: string;
+  customSubtitle?: string;
+  customNote?: string;
+  signatureMode?: 'single' | 'dual' | 'triple';
+  // Penandatangan Kanan (Utama / Pembuat / Wali Asuh / Peksos / Kepala Sekolah)
+  rightSignerLabel?: string; // e.g., "Palembang, 17 November 2026" atau label di atas jabatan
+  rightSignerTitle?: string; // e.g., "Wali Asuh / Pencatat"
+  rightSignerName?: string;
+  rightSignerNip?: string;
+  // Penandatangan Kiri (Mengetahui / Wali Asrama / Guru BK)
+  leftSignerLabel?: string; // e.g., "Mengetahui,"
+  leftSignerTitle?: string; // e.g., "Wali Asrama Mandiri"
+  leftSignerName?: string;
+  leftSignerNip?: string;
+  // Penandatangan Tengah/Bawah (Menyetujui / Mengesahkan / Kepala Sekolah)
+  centerSignerLabel?: string; // e.g., "Menyetujui / Mengesahkan,"
+  centerSignerTitle?: string; // e.g., "Kepala Sekolah Rakyat Terintegrasi 31"
+  centerSignerName?: string;
+  centerSignerNip?: string;
+}
+
 export interface AppConfig {
   googleScriptUrl: string;
   waliAsrama: string;
@@ -317,6 +349,15 @@ export interface AppConfig {
   waliAsramaTitle?: string;
   kepalaSekolah: string;
   kepalaSekolahNip: string;
+  kepalaSekolahTitle?: string;
+  printCity?: string;
+  defaultCaretakerName?: string;
+  defaultCaretakerNip?: string;
+  defaultCaretakerTitle?: string;
+  bkCounselorName?: string;
+  bkCounselorNip?: string;
+  ukspetugasName?: string;
+  ukspetugasNip?: string;
   kopKiri: string;
   kopKanan: string;
   waliAsuhList: string[];
@@ -336,6 +377,9 @@ export interface AppConfig {
 }
 
 export type ShiftType =
+  | 'Shift Pagi (07:00 - 15:00)'
+  | 'Shift Sore (15:00 - 23:00)'
+  | 'Shift Malam (23:00 - 07:00)'
   | 'Shift Pagi (06.00 - 14.00)'
   | 'Shift Siang / Sore (14.00 - 21.00)'
   | 'Shift Siang (14.00 - 22.00)'
@@ -746,14 +790,24 @@ export interface OfficialLetter {
   bodyClosing?: string;
 
   // Pejabat Penandatangan & Mengetahui
+  signatureMode?: 'single' | 'dual' | 'triple';
   signPlaceAndDate?: string;
-  signatureAuthorLabel?: string; // e.g. "Wali Asuh Asrama"
+  signatureAuthorLabel?: string; // e.g. "Hormat Saya," / "Pembuat Laporan,"
+  acknowledgementLabel?: string; // e.g. "Mengetahui,"
   acknowledgementName?: string; // e.g. "HISNUL HASHIN, SE"
   acknowledgementNip?: string;
   acknowledgementTitle?: string; // e.g. "Wali Asrama Mandiri"
+  approvalLabel?: string; // e.g. "Menyetujui / Mengesahkan,"
   approvalName?: string; // e.g. "YUNI ARSI, S.Pd"
   approvalNip?: string;
   approvalTitle?: string; // e.g. "Kepala Sekolah Rakyat 31"
+
+  // Opsi Kustomisasi Kop & Judul Dokumen Surat
+  customKopKiri?: string;
+  customKopKanan?: string;
+  customDocumentTitle?: string;
+  customDocumentSubtitle?: string;
+  customFooterNote?: string;
 
   createdAt: string;
   updatedAt?: string;
@@ -872,5 +926,225 @@ export type KemensosLogRecord =
   | KemensosCaseRecord
   | KemensosMonevRecord
   | KemensosRapidAssessmentRecord;
+
+// ==========================================
+// RIWAYAT PROFIL BAIK, PELANGGARAN & CATATAN (ARSIP JSON)
+// ==========================================
+
+export type ProfileHistoryRecordCategory =
+  | 'profil_baik'       // Catatan Profil Baik / Perilaku Positif & Teladan
+  | 'prestasi'          // Prestasi & Penghargaan Asrama/Sekolah
+  | 'catatan_wali'      // Catatan Evaluasi & Pembinaan Wali Asuh
+  | 'perkembangan';     // Catatan Perkembangan Karakter & Kemandirian
+
+export interface StudentProfileHistoryNote {
+  id: string;
+  studentId: string;
+  studentName: string;
+  studentClass?: string;
+  studentDorm?: string;
+  date: string; // YYYY-MM-DD
+  time?: string; // HH:mm
+  category: ProfileHistoryRecordCategory;
+  title: string; // Judul perilaku baik / prestasi / catatan
+  description: string; // Detail uraian catatan / kronologi positif
+  pointsBonus?: number; // Poin apresiasi perilaku baik (+5, +10, +15, dst)
+  followUpOrAppreciation?: string; // Bentuk apresiasi / tindak lanjut
+  recorderName: string; // Wali Asuh / Pembina pencatat
+  semester?: 'Ganjil' | 'Genap';
+  academicYear?: string;
+  createdAt: string;
+}
+
+export interface StudentProfileJSONArchive {
+  schemaVersion: string;
+  exportedAt: string;
+  student: Student;
+  summaryMetrics: {
+    baseDisciplineScore: number;
+    totalViolationDeduction: number;
+    totalPositiveBonusPoints: number;
+    netProfileScore: number;
+    statusLabel: string;
+    totalViolationsCount: number;
+    totalGoodProfileNotesCount: number;
+    totalJournalsCount: number;
+    totalCounselingCount: number;
+    totalKemensosRecordsCount?: number;
+  };
+  profileHistoryNotes: StudentProfileHistoryNote[];
+  violations: Violation[];
+  kemensosLogRecords?: KemensosLogRecord[];
+  dailyJournals: DailyJournal[];
+  counseling: Counseling[];
+  medicalRecords: MedicalRecord[];
+  leaves: Leave[];
+}
+
+export interface KemensosJSONArchive {
+  schemaVersion: string;
+  exportedAt: string;
+  institutionName: string;
+  academicYear: string;
+  semester: string;
+  totalRecords: number;
+  countsByType: {
+    temuan_peserta_didik: number;
+    penanganan_kasus: number;
+    monitoring_perkembangan: number;
+    rapid_assessment: number;
+  };
+  records: KemensosLogRecord[];
+  activeFormDraft?: Record<string, any>;
+}
+
+// ==========================================
+// DAILY ACTIVITY TRACKER (RUNNING FEED)
+// ==========================================
+
+export type DailyActivityCategory =
+  | 'milestone'
+  | 'event'
+  | 'facility'
+  | 'visitor'
+  | 'general';
+
+export interface DailyActivityEvent {
+  id: string;
+  date: string; // YYYY-MM-DD (local date)
+  time: string; // HH:mm
+  title: string;
+  notes?: string;
+  category: DailyActivityCategory;
+  dorm?: string;
+  author: string;
+  pinned?: boolean;
+  createdAt: string;
+}
+
+// ==========================================
+// STUDENT DATABASE ACTIVITY & AUDIT LOG
+// ==========================================
+
+export type StudentDbLogAction =
+  | 'export_excel'
+  | 'export_csv'
+  | 'export_json'
+  | 'save_data'
+  | 'import_replace'
+  | 'import_merge'
+  | 'import_undo'
+  | 'student_add'
+  | 'student_edit'
+  | 'student_delete';
+
+export interface StudentDatabaseLog {
+  id: string;
+  timestamp: string; // ISO string
+  action: StudentDbLogAction;
+  title: string;
+  details: string;
+  studentCount: number;
+  format?: 'XLSX' | 'CSV' | 'JSON' | 'LOCAL+CLOUD' | 'LOCAL';
+  fileName?: string;
+  actor: string;
+  status: 'success' | 'warning' | 'error';
+}
+
+// ==========================================
+// MULTI-USER AUTHENTICATION & JSON DATABASE (18 USERS)
+// ==========================================
+
+export type UserAccountRole = 'admin' | 'guru';
+
+export interface UserAccount {
+  id: string;
+  username: string;
+  fullName: string;
+  nip: string;
+  role: UserAccountRole;
+  jobTitle: string;
+  assignedDorm: string;
+  phone?: string;
+  email?: string;
+  photo?: string;
+  passwordHash: string; // Salted SHA-256 hash: sha256$<salt>$<hex>
+  mustChangePassword?: boolean;
+  isActive: boolean;
+  lastLoginAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserAccountsJSONDatabase {
+  schemaVersion: string;
+  updatedAt: string;
+  totalUsers: number;
+  hashAlgorithm: 'SHA-256-SALTED';
+  users: UserAccount[];
+}
+
+// ==========================================
+// LAPORAN SHIFT & HANDOVER ONLINE (TEMPLATE RESMI)
+// ==========================================
+
+export type ShiftPeriodId = 'pagi' | 'sore' | 'malam';
+
+export interface ShiftOfficerEntry {
+  slot: number; // 1..5
+  name: string;
+  signatureDataUrl?: string; // PNG data URL from digital signature canvas
+  signedAt?: string;
+}
+
+export interface ShiftDormAttendanceRow {
+  dormKey: string;
+  dormLabel: string;
+  lk: number;
+  pr: number;
+  kbm: number;
+  sakitAsrama: number;
+  sakitUks: number;
+  izinPulang: number;
+  minggat: number;
+  lainnyaCount: number;
+  lainnyaNote: string;
+}
+
+export interface ShiftIncidentRow {
+  id: string;
+  studentId?: string;
+  studentName: string;
+  dorm: string;
+  problem: string;
+  followUp: string;
+}
+
+export type ShiftHandoverReportStatus = 'Draft' | 'Diserahkan' | 'Diterima';
+
+export interface ShiftHandoverReport {
+  id: string;
+  shiftId: ShiftPeriodId;
+  shiftLabel: string; // e.g. "Shift Pagi (07:00-15:00)"
+  shiftTimeRange: string; // e.g. "07:00-15:00"
+  date: string; // YYYY-MM-DD
+  endDate?: string; // YYYY-MM-DD (auto +1 day for Shift Malam 23:00-07:00)
+  officers: ShiftOfficerEntry[]; // 5 slots
+  dormRows: ShiftDormAttendanceRow[];
+  incidents: ShiftIncidentRow[];
+  nextShiftNotes: string; // Section D: Catatan Untuk Shift Berikutnya
+  status: ShiftHandoverReportStatus;
+  receivedBy?: string;
+  receivedAt?: string;
+  principalTitle?: string;
+  principalName?: string;
+  principalNip?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+
+
 
 

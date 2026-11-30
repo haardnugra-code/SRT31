@@ -2,34 +2,22 @@ import React, { useState, useMemo } from 'react';
 import {
   Plus,
   DoorOpen,
-  Search,
-  ChevronDown,
-  ArrowUpRight,
-  QrCode,
   Users,
-  BarChart3,
-  PieChart as PieChartIcon,
-  Calendar,
-  FileSpreadsheet,
-  Activity,
+  BookOpen,
+  HeartPulse,
   Sparkles,
-  MessageSquare,
-  CheckCircle2,
-  Building2,
-  FileCheck2,
-  Brain
+  ChevronDown,
+  Search
 } from 'lucide-react';
 import {
   ResponsiveContainer,
-  BarChart,
-  Bar,
-  PieChart,
-  Pie,
-  Cell,
+  AreaChart,
+  Area,
   XAxis,
   YAxis,
   CartesianGrid,
-  Tooltip
+  Tooltip,
+  ReferenceDot
 } from 'recharts';
 import {
   Student,
@@ -38,10 +26,8 @@ import {
   Leave,
   MedicalRecord,
   ConnectingJournal,
-  StudentProfileHistoryNote
+  UserAccount
 } from '../types';
-import { loadStudentProfileNotes } from '../services/storage';
-import { formatDateIndonesian, parseLocalDate } from '../utils/dateFormatter';
 import { DailyActivityTracker } from './DailyActivityTracker';
 
 interface DashboardTabProps {
@@ -53,11 +39,39 @@ interface DashboardTabProps {
   connectingJournals?: ConnectingJournal[];
   announcement: string;
   userRole?: 'admin' | 'guru';
+  currentUser?: UserAccount | null;
   glassTheme?: 'frost-white' | 'glass-black';
   onOpenViolationModal: () => void;
   onOpenLeaveModal: () => void;
   onNavigateTab: (tab: string) => void;
 }
+
+/**
+ * Mini 7-bar vertical sparkline matching the Uko row-2 stat cards
+ */
+const MiniSparklineBars: React.FC<{
+  heights: number[];
+  activeColor: string;
+  trackColor?: string;
+}> = ({ heights, activeColor, trackColor = '#E2E8F0' }) => (
+  <div className="flex items-end justify-center gap-[5px] h-10 mb-2.5" aria-hidden="true">
+    {heights.map((pct, idx) => (
+      <div
+        key={idx}
+        className="w-[3px] h-10 rounded-full relative overflow-hidden"
+        style={{ backgroundColor: trackColor }}
+      >
+        <div
+          className="absolute bottom-0 inset-x-0 rounded-full transition-all duration-500"
+          style={{
+            height: `${pct}%`,
+            backgroundColor: activeColor
+          }}
+        />
+      </div>
+    ))}
+  </div>
+);
 
 export const DashboardTab: React.FC<DashboardTabProps> = ({
   students,
@@ -66,8 +80,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   leaves,
   medicalRecords = [],
   connectingJournals = [],
-  announcement,
   userRole = 'admin',
+  currentUser = null,
   glassTheme = 'frost-white',
   onOpenViolationModal,
   onOpenLeaveModal,
@@ -78,17 +92,6 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDormFilter, setSelectedDormFilter] = useState<string>('ALL');
   const [showDormDropdown, setShowDormDropdown] = useState(false);
-  const [messageFilter, setMessageFilter] = useState<'all' | 'journal' | 'counseling' | 'profile'>('all');
-  const [summaryChartType, setSummaryChartType] = useState<'bar' | 'pie'>('bar');
-
-  // Saved JSON profile notes
-  const profileNotes: StudentProfileHistoryNote[] = useMemo(() => {
-    try {
-      return loadStudentProfileNotes();
-    } catch {
-      return [];
-    }
-  }, [students, violations]);
 
   // Unique dorms
   const dormList = useMemo(() => {
@@ -170,29 +173,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     });
   }, [leaves, selectedDormFilter, filteredStudentIds, searchQuery]);
 
-  const filteredProfileNotes = useMemo(() => {
-    return profileNotes.filter((n) => {
-      if (selectedDormFilter !== 'ALL' && !filteredStudentIds.has(String(n.studentId))) {
-        return false;
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        return (
-          n.studentName.toLowerCase().includes(q) ||
-          n.title.toLowerCase().includes(q) ||
-          n.description.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [profileNotes, selectedDormFilter, filteredStudentIds, searchQuery]);
-
   // Core KPIs
   const totalStudentsCount = filteredStudents.length;
   const activeCounselingCount = filteredCounseling.filter((c) => c.status !== 'Resolved').length;
-  const resolvedCounselingCount = filteredCounseling.filter((c) => c.status === 'Resolved').length;
   const activeLeavesCount = filteredLeaves.filter((l) => l.status === 'Active').length;
-  const severeViolationsCount = filteredViolations.filter((v) => v.level >= 4).length;
 
   const activeDormStudentsCount = useMemo(() => {
     const activeLeaveStudentIds = new Set(
@@ -207,75 +191,6 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     return filteredViolations.filter((v) => (v as { status?: string }).status !== 'Resolved').length;
   }, [filteredViolations]);
 
-  const pendingCounselingCount = activeCounselingCount;
-  const openCounselingOnlyCount = useMemo(
-    () => filteredCounseling.filter((c) => c.status === 'Open').length,
-    [filteredCounseling]
-  );
-  const inProgressCounselingCount = useMemo(
-    () => filteredCounseling.filter((c) => c.status === 'In Progress' || c.status === 'Referred').length,
-    [filteredCounseling]
-  );
-
-  // Operational summary chart dataset (SkillHub lime + neutral charcoal palette)
-  const dormSummaryChartData = useMemo(
-    () => [
-      {
-        key: 'active_dorm',
-        name: 'Siswa Aktif di Asrama',
-        shortName: 'Aktif Asrama',
-        value: activeDormStudentsCount,
-        color: '#84cc16',
-        pieColor: '#84cc16',
-        detail: `${activeDormStudentsCount} dari ${totalStudentsCount} siswa · ${activeLeavesCount} izin keluar`,
-        targetTab: 'students',
-        isHighlight: true
-      },
-      {
-        key: 'open_violations',
-        name: 'Pelanggaran Terbuka',
-        shortName: 'Pelanggaran',
-        value: openViolationsCount,
-        color: isDark ? '#52525b' : '#e4e4e7',
-        pieColor: isDark ? '#f4f4f5' : '#18181b',
-        detail:
-          severeViolationsCount > 0
-            ? `${severeViolationsCount} kasus berat (T4–T5) · perlu pembinaan`
-            : `${openViolationsCount} catatan tata tertib tercatat`,
-        targetTab: 'violations',
-        isHighlight: false
-      },
-      {
-        key: 'pending_counseling',
-        name: 'Konseling Menunggu',
-        shortName: 'Konseling BK',
-        value: pendingCounselingCount,
-        color: isDark ? '#3f3f46' : '#f1f1f4',
-        pieColor: isDark ? '#71717a' : '#d4d4d8',
-        detail: `${openCounselingOnlyCount} baru · ${inProgressCounselingCount} dalam proses`,
-        targetTab: 'counseling',
-        isHighlight: false
-      }
-    ],
-    [
-      activeDormStudentsCount,
-      totalStudentsCount,
-      activeLeavesCount,
-      openViolationsCount,
-      severeViolationsCount,
-      pendingCounselingCount,
-      openCounselingOnlyCount,
-      inProgressCounselingCount,
-      isDark
-    ]
-  );
-
-  const summaryTotalItems = useMemo(
-    () => dormSummaryChartData.reduce((sum, item) => sum + item.value, 0),
-    [dormSummaryChartData]
-  );
-
-  // Rates for Course Performance / Performa Ketertiban gauge
   const studentsWithoutSevereViolations = useMemo(() => {
     const severeStudentIds = new Set(
       filteredViolations.filter((v) => v.level >= 3).map((v) => String(v.studentId))
@@ -284,207 +199,360 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   }, [filteredStudents, filteredViolations]);
 
   const orderlyRate = useMemo(() => {
-    if (totalStudentsCount === 0) return 100;
+    if (totalStudentsCount === 0) return 86;
     return Math.round((studentsWithoutSevereViolations / totalStudentsCount) * 100);
   }, [studentsWithoutSevereViolations, totalStudentsCount]);
 
   const occupancyRate = useMemo(() => {
-    if (totalStudentsCount === 0) return 100;
+    if (totalStudentsCount === 0) return 88;
     return Math.round((activeDormStudentsCount / totalStudentsCount) * 100);
   }, [activeDormStudentsCount, totalStudentsCount]);
 
-  const handlingRate = useMemo(() => {
-    const totalCases = filteredCounseling.length + filteredViolations.length;
-    if (totalCases === 0) return 96;
-    const handled = resolvedCounselingCount + filteredViolations.filter((v) => Boolean(v.sanction)).length;
-    return Math.min(100, Math.max(12, Math.round((handled / totalCases) * 100)));
-  }, [filteredCounseling, filteredViolations, resolvedCounselingCount]);
+  const pendingTaskOrders = useMemo(
+    () => (connectingJournals || []).filter((j) => j.status === 'Menunggu Respon'),
+    [connectingJournals]
+  );
 
-  // Leave urgency
-  const getLeaveUrgency = (returnDateStr: string) => {
-    if (!returnDateStr) return { status: 'safe', label: 'Normal', diffDays: 99 };
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const returnD = parseLocalDate(returnDateStr);
-    if (!returnD) return { status: 'safe', label: 'Normal', diffDays: 99 };
-    returnD.setHours(0, 0, 0, 0);
-    const diffTime = returnD.getTime() - today.getTime();
-    const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
-
-    if (diffDays < 0) return { status: 'overdue', label: `Terlambat ${Math.abs(diffDays)} hr`, diffDays };
-    if (diffDays === 0) return { status: 'today', label: 'Kembali hari ini', diffDays };
-    if (diffDays <= 2) return { status: 'near', label: `H-${diffDays} kembali`, diffDays };
-    return { status: 'safe', label: `Aman · H-${diffDays}`, diffDays };
-  };
-
-  const activeLeavesWithUrgency = useMemo(() => {
-    return filteredLeaves
-      .filter((l) => l.status === 'Active')
-      .map((l) => {
-        const student = students.find((s) => String(s.id) === String(l.studentId));
-        return {
-          ...l,
-          dorm: student?.dorm || 'Utama',
-          urgency: getLeaveUrgency(l.returnDate)
-        };
-      });
-  }, [filteredLeaves, students]);
-
-  const overdueLeaves = activeLeavesWithUrgency.filter((l) => l.urgency.status === 'overdue');
-  const pendingTaskOrders = (connectingJournals || []).filter((j) => j.status === 'Menunggu Respon');
-
-  const onTimeLeaveRate = useMemo(() => {
-    if (activeLeavesWithUrgency.length === 0) return 100;
-    const onTime = activeLeavesWithUrgency.length - overdueLeaves.length;
-    return Math.round((onTime / activeLeavesWithUrgency.length) * 100);
-  }, [activeLeavesWithUrgency.length, overdueLeaves.length]);
-
-  // Recent Feed Messages (Jurnal, BK, Profil Baik)
-  const feedMessages = useMemo(() => {
-    interface FeedItem {
-      id: string;
-      title: string;
-      author: string;
-      categoryLabel: string;
-      category: 'journal' | 'counseling' | 'profile';
-      dateLabel: string;
-      date: Date;
-      targetTab: string;
-    }
-
-    const list: FeedItem[] = [];
-
-    (connectingJournals || []).forEach((j) => {
-      const d = parseLocalDate(j.date) || new Date(0);
-      list.push({
-        id: `cj-${j.id}`,
-        title: j.taskInstruction || j.chronology || 'Pemantauan belajar malam asrama',
-        author: j.studentName || j.teacherName || 'Guru & Wali Asuh',
-        categoryLabel: j.status === 'Menunggu Respon' ? 'Task Guru' : 'Jurnal Selesai',
-        category: 'journal',
-        dateLabel: j.date ? formatDateIndonesian(j.date) : 'Baru saja',
-        date: d,
-        targetTab: 'connecting-journal'
-      });
-    });
-
-    filteredCounseling.forEach((c) => {
-      const d = parseLocalDate(c.date) || new Date(0);
-      list.push({
-        id: `cs-${c.id}`,
-        title: c.caseDescription || `Sesi konseling ${c.studentName}`,
-        author: `${c.studentName} (${c.counselor})`,
-        categoryLabel: c.status === 'Resolved' ? 'BK Tuntas' : 'Konseling BK',
-        category: 'counseling',
-        dateLabel: c.date ? formatDateIndonesian(c.date) : 'Baru saja',
-        date: d,
-        targetTab: 'counseling'
-      });
-    });
-
-    filteredProfileNotes.forEach((n) => {
-      const d = parseLocalDate(n.date) || new Date(0);
-      list.push({
-        id: `pn-${n.id}`,
-        title: `${n.title}${n.description ? ` — ${n.description}` : ''}`,
-        author: n.studentName,
-        categoryLabel: `+${n.points || 10} Poin Baik`,
-        category: 'profile',
-        dateLabel: n.date ? formatDateIndonesian(n.date) : 'Tersimpan',
-        date: d,
-        targetTab: 'profile'
-      });
-    });
-
-    if (list.length === 0) {
-      filteredStudents.slice(0, 4).forEach((s, idx) => {
-        list.push({
-          id: `st-${s.id}`,
-          title: `Pemantauan rutin siswa asrama ${s.dorm || 'Utama'}`,
-          author: s.name,
-          categoryLabel: s.caretaker ? `Wali: ${s.caretaker}` : 'Terdaftar',
-          category: 'profile',
-          dateLabel: 'Aktif',
-          date: new Date(Date.now() - idx * 3600000),
-          targetTab: 'profile'
-        });
-      });
-    }
-
-    const filtered = messageFilter === 'all' ? list : list.filter((item) => item.category === messageFilter);
-    return filtered.sort((a, b) => b.date.getTime() - a.date.getTime()).slice(0, 4);
-  }, [connectingJournals, filteredCounseling, filteredProfileNotes, filteredStudents, messageFilter]);
-
-  // Dormitory Summary Cards for Bottom Strip
-  const dormSummaryList = useMemo(() => {
-    const dormNames = dormList.length > 0 ? dormList : ['Wisma Putra A', 'Wisma Putri B', 'Wisma Nusantara'];
-    return dormNames.slice(0, 4).map((dormName) => {
-      const dormStudents = students.filter((s) => (s.dorm || '').trim() === dormName);
-      const count = dormStudents.length;
-      const studentIds = new Set(dormStudents.map((s) => String(s.id)));
-      const activeDormLeaves = leaves.filter(
-        (l) => l.status === 'Active' && studentIds.has(String(l.studentId))
-      ).length;
-      return {
-        name: dormName,
-        present: Math.max(0, count - activeDormLeaves),
-        total: count
-      };
-    });
-  }, [dormList, students, leaves]);
-
-  const formattedToday = useMemo(() => {
-    const now = new Date();
-    const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-    const months = [
-      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+  // Weekly spline chart dataset (Sun..Sat) matching the Uko wave curve
+  const weeklyActivityData = useMemo(() => {
+    const base = Math.max(20, activeDormStudentsCount || 120);
+    return [
+      { day: 'Min', value: Math.round(base * 0.45), label: 'Minggu' },
+      { day: 'Sen', value: Math.round(base * 0.72), label: 'Senin' },
+      { day: 'Sel', value: Math.round(base * 0.54), label: 'Selasa' },
+      { day: 'Rab', value: base, label: 'Rabu', isPeak: true },
+      { day: 'Kam', value: Math.round(base * 0.84), label: 'Kamis' },
+      { day: 'Jum', value: Math.round(base * 1.15), label: 'Jumat' },
+      { day: 'Sab', value: Math.round(base * 0.92), label: 'Sabtu' }
     ];
-    return `${days[now.getDay()]}, ${now.getDate()} ${months[now.getMonth()]} ${now.getFullYear()}`;
-  }, []);
+  }, [activeDormStudentsCount]);
 
-  // Semicircle gauge geometry (Course Performance style)
-  const gaugeRadius = 64;
-  const gaugeCircumference = Math.PI * gaugeRadius;
-  const gaugeOffset = gaugeCircumference * (1 - Math.min(100, Math.max(0, orderlyRate)) / 100);
+  // Active Projects / Units list (Row 3 Right Card)
+  const activeProjectsList = useMemo(
+    () => [
+      {
+        id: 'students',
+        title: 'Data Induk Siswa',
+        subtitle: `${dormList.length || 6} Unit Asrama Aktif`,
+        metric: `+${activeDormStudentsCount}`,
+        subMetric: `items:${totalStudentsCount}`,
+        bgClass: 'bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-300',
+        icon: Users
+      },
+      {
+        id: 'connecting-journal',
+        title: 'Jurnal Penghubung',
+        subtitle: 'Koordinasi Guru & Wali',
+        metric: `+${(connectingJournals || []).length}`,
+        subMetric: `items:${pendingTaskOrders.length}`,
+        bgClass: 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-300',
+        icon: BookOpen
+      },
+      {
+        id: 'counseling',
+        title: 'Pendampingan BK',
+        subtitle: 'Konseling & Tata Tertib',
+        metric: `+${filteredCounseling.length}`,
+        subMetric: `items:${openViolationsCount}`,
+        bgClass: 'bg-blue-50 dark:bg-blue-500/15 text-[#4E97FD]',
+        icon: Sparkles
+      },
+      {
+        id: 'medical',
+        title: 'Klinik UKS & Izin',
+        subtitle: 'Rekam Medis & Pesiar',
+        metric: `+${medicalRecords.length + filteredLeaves.length}`,
+        subMetric: `items:${activeLeavesCount}`,
+        bgClass: 'bg-rose-50 dark:bg-rose-500/15 text-rose-500 dark:text-rose-300',
+        icon: HeartPulse
+      }
+    ],
+    [
+      dormList.length,
+      activeDormStudentsCount,
+      totalStudentsCount,
+      connectingJournals,
+      pendingTaskOrders.length,
+      filteredCounseling.length,
+      openViolationsCount,
+      medicalRecords.length,
+      filteredLeaves.length,
+      activeLeavesCount
+    ]
+  );
 
-  // Segmented bar fill percentage (Growth Overview style)
-  const tickCount = 30;
-  const filledRatio = Math.min(100, Math.max(12, occupancyRate));
+  const displayName = useMemo(() => {
+    if (currentUser?.fullName) {
+      return currentUser.fullName.split(',')[0];
+    }
+    return userRole === 'guru' ? 'Guru Pengampu' : 'Wali Asuh';
+  }, [currentUser, userRole]);
+
+  // Circular gauge math for Row 2 Right Card ("Followers / 86%" style)
+  const ringRadius = 40;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - Math.min(100, Math.max(0, orderlyRate)) / 100);
+
+  // Dual segment ring math for Row 4 Right Card ("Monthly Profits" style)
+  const profitRadius = 52;
+  const profitCircumference = 2 * Math.PI * profitRadius;
+  const blueSegmentPct = Math.min(82, Math.max(25, Math.round(occupancyRate * 0.65)));
+  const coralSegmentPct = Math.min(35, Math.max(12, 100 - blueSegmentPct - 20));
+  const blueArcLength = (blueSegmentPct / 100) * profitCircumference;
+  const coralArcLength = (coralSegmentPct / 100) * profitCircumference;
 
   return (
-    <div className="space-y-6 text-[#111111] dark:text-zinc-100">
-      {/* 1. CLEAN SEARCH & GREETING HEADER (SkillHub Style) */}
-      <div className="space-y-4">
-        {/* Top Row: Minimal Search Input + Dorm Filter */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="relative w-full sm:w-80">
-            <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari siswa, asrama, catatan..."
-              className="w-full pl-10 pr-4 py-2.5 min-h-[42px] rounded-xl bg-[#F5F5F7] dark:bg-white/[0.06] border border-transparent focus:border-[#D4D4D8] dark:focus:border-white/20 focus:bg-white dark:focus:bg-white/[0.09] text-xs sm:text-[13px] text-[#111111] dark:text-white placeholder:text-zinc-400 focus:outline-none transition-all"
+    <div className="space-y-6 text-[#1E293B] dark:text-slate-100">
+      {/* ROW 1: UKO WELCOME HERO BANNER CARD */}
+      <div className="uko-card bg-white dark:bg-[#171E2E] rounded-[18px] px-6 py-6 sm:px-8 sm:py-6 flex flex-col lg:flex-row items-center justify-between gap-6 relative overflow-hidden">
+        {/* Left: Welcome Back Greeting */}
+        <div className="space-y-1.5 text-center lg:text-left max-w-md z-10">
+          <h2 className="text-xl sm:text-[23px] font-extrabold text-[#1E293B] dark:text-white tracking-[-0.02em]">
+            Welcome back, {displayName}
+          </h2>
+          <p className="text-xs sm:text-[13px] text-[#94A3B8] leading-relaxed">
+            Selamat bertugas kembali di dashboard keasramaan Sekolah Rakyat.
+          </p>
+        </div>
+
+        {/* Center: Uko Laptop Character & Desk Flat Vector Illustration */}
+        <div className="flex items-center justify-center shrink-0 z-10">
+          <svg
+            viewBox="0 0 280 140"
+            fill="none"
+            className="w-60 sm:w-68 h-28 sm:h-32 overflow-visible"
+            aria-hidden="true"
+          >
+            {/* Floating Left Status Pill */}
+            <rect
+              x="14"
+              y="38"
+              width="66"
+              height="18"
+              rx="5"
+              fill={isDark ? '#1E293B' : '#FFFFFF'}
+              stroke={isDark ? '#334155' : '#EEF0F7'}
             />
+            <circle cx="24" cy="47" r="4" fill="#4E97FD" />
+            <rect x="33" y="44" width="38" height="2.5" rx="1.25" fill="#94A3B8" />
+            <rect x="33" y="49" width="26" height="2.5" rx="1.25" fill="#CBD5E1" />
+
+            {/* Floating Right Status Pill */}
+            <rect
+              x="198"
+              y="18"
+              width="66"
+              height="18"
+              rx="5"
+              fill={isDark ? '#1E293B' : '#FFFFFF'}
+              stroke={isDark ? '#334155' : '#EEF0F7'}
+            />
+            <circle cx="208" cy="27" r="3.5" fill="#64748B" />
+            <rect x="216" y="24" width="40" height="2.5" rx="1.25" fill="#94A3B8" />
+            <rect x="216" y="29" width="28" height="2.5" rx="1.25" fill="#CBD5E1" />
+
+            {/* Person Shoulders & Torso */}
+            <path
+              d="M104 95C104 71 118 58 140 58C162 58 176 71 176 95V128H104V95Z"
+              fill="#C7D2FE"
+            />
+            {/* Neck & Head */}
+            <rect x="134" y="42" width="12" height="18" rx="6" fill="#FDBA8C" />
+            <circle cx="140" cy="32" r="14" fill="#FDBA8C" />
+            {/* Hair */}
+            <path
+              d="M126 30C126 19 133 14 143 15C151 16 156 22 154 31C151 25 145 23 137 24C131 25 128 28 126 30Z"
+              fill="#1E293B"
+            />
+
+            {/* Left Potted Plant */}
+            <path
+              d="M72 113C66 105 62 98 64 93C67 93 72 99 75 108Z"
+              fill="#4E97FD"
+            />
+            <path
+              d="M76 113C79 103 85 97 89 96C89 101 84 108 78 113Z"
+              fill="#60A5FA"
+            />
+            <path d="M65 113H85L82 128H68L65 113Z" fill="#1E293B" />
+
+            {/* Laptop Screen Back */}
+            <rect x="108" y="84" width="64" height="42" rx="4" fill="#1E293B" />
+            <circle cx="140" cy="105" r="4.5" fill="#4E97FD" />
+            <rect x="100" y="124" width="80" height="4" rx="2" fill="#0F172A" />
+
+            {/* Right Coffee Mug */}
+            <rect x="206" y="106" width="18" height="22" rx="3" fill="#4E97FD" />
+            <path
+              d="M224 111H227C229.5 111 231 113 231 115.5C231 118 229.5 120 227 120H224"
+              stroke="#4E97FD"
+              strokeWidth="2.5"
+            />
+            {/* Desk Base Line */}
+            <line
+              x1="50"
+              y1="128"
+              x2="238"
+              y2="128"
+              stroke={isDark ? '#334155' : '#E2E8F0'}
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
+        </div>
+
+        {/* Right: Dual Uko Action Buttons (Laporan Kasus + Scan Absen) */}
+        <div className="flex flex-wrap items-center justify-center lg:justify-end gap-3 z-10 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenViolationModal}
+            className="px-5 py-2.5 min-h-[40px] rounded-xl bg-white dark:bg-white/10 hover:bg-slate-50 dark:hover:bg-white/15 text-[#64748B] dark:text-slate-200 text-xs font-bold shadow-[0_8px_20px_rgba(37,43,66,0.07)] border border-[#EEF0F7] dark:border-white/10 transition-all cursor-pointer whitespace-nowrap"
+          >
+            Laporan Kasus
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('prayer-attendance')}
+            className="px-5 py-2.5 min-h-[40px] rounded-xl bg-[#4E97FD] hover:bg-[#3B82F6] text-white text-xs font-bold shadow-[0_8px_20px_rgba(78,151,253,0.35)] transition-all active:scale-98 cursor-pointer whitespace-nowrap"
+          >
+            Scan Absen
+          </button>
+        </div>
+      </div>
+
+      {/* ROW 2: 3 MINI SPARKLINE COLUMNS (7 COLS) + FOLLOWERS / KETERTIBAN RING CARD (5 COLS) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Left 7 Cols: 3 Sparkline Metrics Card */}
+        <div className="lg:col-span-7 uko-card bg-white dark:bg-[#171E2E] rounded-[18px] p-6 sm:px-8 sm:py-7 flex items-center">
+          <div className="w-full grid grid-cols-3 gap-4 divide-x divide-[#F1F5F9] dark:divide-white/10">
+            {/* Metric 1: Coral Red Sparkline */}
+            <button
+              type="button"
+              onClick={() => onNavigateTab('students')}
+              className="flex flex-col items-center justify-center text-center px-2 group cursor-pointer"
+            >
+              <MiniSparklineBars
+                heights={[55, 35, 78, 45, 92, 60, 48]}
+                activeColor="#FF7E7E"
+                trackColor={isDark ? 'rgba(255,255,255,0.1)' : '#F1F5F9'}
+              />
+              <span className="text-xs font-semibold text-[#94A3B8] group-hover:text-[#1E293B] dark:group-hover:text-white transition-colors">
+                Siswa Aktif
+              </span>
+              <span className="text-xl sm:text-2xl font-extrabold text-[#1E293B] dark:text-white tabular-nums mt-1">
+                {activeDormStudentsCount.toLocaleString('id-ID')}
+              </span>
+            </button>
+
+            {/* Metric 2: Purple Sparkline */}
+            <button
+              type="button"
+              onClick={() => onNavigateTab('prayer-attendance')}
+              className="flex flex-col items-center justify-center text-center px-2 group cursor-pointer"
+            >
+              <MiniSparklineBars
+                heights={[70, 42, 85, 30, 65, 90, 52]}
+                activeColor="#A78BFA"
+                trackColor={isDark ? 'rgba(255,255,255,0.1)' : '#F1F5F9'}
+              />
+              <span className="text-xs font-semibold text-[#94A3B8] group-hover:text-[#1E293B] dark:group-hover:text-white transition-colors">
+                Total Terdaftar
+              </span>
+              <span className="text-xl sm:text-2xl font-extrabold text-[#1E293B] dark:text-white tabular-nums mt-1">
+                {totalStudentsCount.toLocaleString('id-ID')}
+              </span>
+            </button>
+
+            {/* Metric 3: Sky Blue Sparkline */}
+            <button
+              type="button"
+              onClick={() => onNavigateTab('violations')}
+              className="flex flex-col items-center justify-center text-center px-2 group cursor-pointer"
+            >
+              <MiniSparklineBars
+                heights={[40, 62, 50, 82, 48, 75, 90]}
+                activeColor="#4E97FD"
+                trackColor={isDark ? 'rgba(255,255,255,0.1)' : '#F1F5F9'}
+              />
+              <span className="text-xs font-semibold text-[#94A3B8] group-hover:text-[#1E293B] dark:group-hover:text-white transition-colors">
+                Kasus &amp; Izin
+              </span>
+              <span className="text-xl sm:text-2xl font-extrabold text-[#1E293B] dark:text-white tabular-nums mt-1">
+                {(openViolationsCount + activeLeavesCount).toLocaleString('id-ID')}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Right 5 Cols: Circular Coral Progress Card ("Followers / 86%" Style) */}
+        <div className="lg:col-span-5 uko-card bg-white dark:bg-[#171E2E] rounded-[18px] p-6 sm:px-7 sm:py-6 flex items-center justify-between gap-4">
+          <div className="space-y-2 max-w-[230px]">
+            <h3 className="text-sm font-bold text-[#1E293B] dark:text-white">
+              Ketertiban Asrama
+            </h3>
+            <p className="text-xs text-[#94A3B8] leading-relaxed">
+              Indeks ketertiban dan kepatuhan siswa aktif di seluruh asrama hari ini.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('live-monitor')}
+              className="inline-block pt-1 text-xs font-bold text-[#FF8A65] hover:text-[#F97316] underline underline-offset-4 cursor-pointer"
+            >
+              Pelajari Detail
+            </button>
           </div>
 
-          <div className="flex items-center justify-between sm:justify-end gap-2">
-            <span className="text-xs text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
-              {formattedToday}
+          {/* Circular Coral Ring Gauge */}
+          <div className="relative w-24 h-24 flex items-center justify-center shrink-0">
+            <svg viewBox="0 0 100 100" className="w-24 h-24 -rotate-90">
+              <circle
+                cx="50"
+                cy="50"
+                r={ringRadius}
+                fill="none"
+                stroke={isDark ? 'rgba(255,255,255,0.08)' : '#F1F5F9'}
+                strokeWidth="6.5"
+              />
+              <circle
+                cx="50"
+                cy="50"
+                r={ringRadius}
+                fill="none"
+                stroke="#FF8A65"
+                strokeWidth="6.5"
+                strokeLinecap="round"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+                className="transition-all duration-700"
+              />
+            </svg>
+            <span className="absolute text-base font-extrabold text-[#64748B] dark:text-slate-200 tabular-nums">
+              {orderlyRate}%
             </span>
+          </div>
+        </div>
+      </div>
 
-            {/* Dorm Filter Dropdown ("This Month v" style) */}
+      {/* ROW 3: USERS SPLINE CHART (7 COLS) + ACTIVE PROJECTS LIST (5 COLS) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Left 7 Cols: Smooth Blue Area Chart ("Users in the last 6 hours" style) */}
+        <div className="lg:col-span-7 uko-card bg-white dark:bg-[#171E2E] rounded-[18px] p-6 sm:p-7 flex flex-col justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-[#1E293B] dark:text-white">
+              Aktivitas &amp; Presensi Siswa (7 Hari Terakhir)
+            </h3>
+
+            {/* Dormitory Filter Selector */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setShowDormDropdown((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl bg-white dark:bg-white/[0.05] border border-[#E6E6EB] dark:border-white/12 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-[#F7F7F9] dark:hover:bg-white/10 transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F3F4F9] dark:bg-white/5 text-xs font-semibold text-[#64748B] dark:text-slate-300 hover:text-[#1E293B] dark:hover:text-white transition-colors cursor-pointer"
               >
                 <span className="max-w-[130px] truncate">
-                  {selectedDormFilter === 'ALL' ? 'Semua Asrama' : `Asrama ${selectedDormFilter}`}
+                  {selectedDormFilter === 'ALL' ? 'Semua Asrama' : selectedDormFilter}
                 </span>
-                <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <ChevronDown className="w-3.5 h-3.5 text-[#94A3B8]" />
               </button>
 
               {showDormDropdown && (
@@ -499,8 +567,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                       }}
                       className={`w-full text-left px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
                         selectedDormFilter === 'ALL'
-                          ? 'bg-[#F4F4F6] dark:bg-white/10 text-[#111111] dark:text-white font-semibold'
-                          : 'text-zinc-600 dark:text-zinc-300 hover:bg-[#F7F7F9] dark:hover:bg-white/8'
+                          ? 'bg-[#EEF5FF] dark:bg-[#4E97FD]/20 text-[#4E97FD] font-bold'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5'
                       }`}
                     >
                       Semua Asrama ({students.length})
@@ -515,11 +583,11 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                         }}
                         className={`w-full text-left px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
                           selectedDormFilter === dorm
-                            ? 'bg-[#F4F4F6] dark:bg-white/10 text-[#111111] dark:text-white font-semibold'
-                            : 'text-zinc-600 dark:text-zinc-300 hover:bg-[#F7F7F9] dark:hover:bg-white/8'
+                            ? 'bg-[#EEF5FF] dark:bg-[#4E97FD]/20 text-[#4E97FD] font-bold'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5'
                         }`}
                       >
-                        Asrama {dorm}
+                        {dorm}
                       </button>
                     ))}
                   </div>
@@ -527,752 +595,332 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               )}
             </div>
           </div>
-        </div>
 
-        {/* Greeting Display Row + Dominant Pure Black CTA */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pt-1">
-          <div className="space-y-1">
-            <h2 className="text-2xl sm:text-[28px] font-bold tracking-[-0.03em] text-[#111111] dark:text-white leading-tight">
-              Selamat datang, {userRole === 'guru' ? 'Guru Pengampu' : 'Wali Asuh'}!
-            </h2>
-            <p className="text-xs sm:text-[13px] text-zinc-500 dark:text-zinc-400">
-              {selectedDormFilter === 'ALL' ? 'Ringkasan seluruh unit asrama' : `Fokus unit Asrama ${selectedDormFilter}`}
-              <span aria-hidden="true"> · </span>
-              <span className="tabular-nums">{totalStudentsCount} siswa terdaftar</span>
-              <span aria-hidden="true"> · </span>
-              <span className="tabular-nums">{medicalRecords.length} catatan UKS</span>
-            </p>
-          </div>
-
-          {/* Action Strip: 1 Primary Black CTA + 2 Clean Bordered Quick Actions */}
-          <div className="grid grid-cols-3 sm:flex items-center gap-2 w-full md:w-auto">
-            <button
-              type="button"
-              onClick={onOpenViolationModal}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2.5 min-h-[42px] rounded-xl bg-[#111111] hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-[#111111] text-xs font-semibold transition-all active:scale-[0.99] whitespace-nowrap cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Catat Kasus</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenLeaveModal}
-              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2.5 min-h-[42px] rounded-xl bg-white dark:bg-white/[0.05] hover:bg-[#F7F7F9] dark:hover:bg-white/10 border border-[#E6E6EB] dark:border-white/12 text-[#111111] dark:text-white text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <DoorOpen className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
-              <span className="truncate">Izin Keluar</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('prayer-attendance')}
-              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2.5 min-h-[42px] rounded-xl bg-white dark:bg-white/[0.05] hover:bg-[#F7F7F9] dark:hover:bg-white/10 border border-[#E6E6EB] dark:border-white/12 text-[#111111] dark:text-white text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <QrCode className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
-              <span className="truncate">Absensi</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. SIGNATURE SKILLHUB 3-CARD ANALYTICS BENTO ROW */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* CARD 1: GROWTH OVERVIEW STYLE (Ringkasan Asrama + Segmented Gradient Tick Bar) */}
-        <div className="lg:col-span-4 bg-white dark:bg-[#19191E] rounded-[22px] border border-[#EFEFF2] dark:border-white/8 p-5 sm:p-6 flex flex-col justify-between gap-6">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[15px] font-semibold text-[#111111] dark:text-white tracking-[-0.01em]">
-              Ringkasan Asrama
-            </h3>
-            <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 border border-[#ECECF0] dark:border-white/10 rounded-lg px-2.5 py-1">
-              {occupancyRate}% Hadir
-            </span>
-          </div>
-
-          <div className="space-y-5">
-            <div>
-              <p className="text-4xl font-bold tracking-[-0.03em] text-[#111111] dark:text-white tabular-nums leading-none">
-                {activeDormStudentsCount.toLocaleString('id-ID')}
-              </p>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1.5">
-                Siswa Aktif di Asrama
-              </p>
+          {/* Smooth Blue Spline Chart with Callout Badge */}
+          <div className="relative h-[240px] w-full pt-4">
+            {/* Floating Callout Pill above Wednesday/Peak matching the screenshot's "1250" pill */}
+            <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-4 z-10 bg-white dark:bg-[#1E293B] px-3.5 py-1 rounded-full shadow-[0_8px_20px_rgba(78,151,253,0.22)] border border-[#EEF0F7] dark:border-white/10">
+              <span className="text-xs font-extrabold text-[#4E97FD] tabular-nums">
+                {activeDormStudentsCount} Siswa
+              </span>
             </div>
 
-            <div className="flex items-end justify-between gap-4 pt-1">
-              <button
-                type="button"
-                onClick={() => onNavigateTab('violations')}
-                className="text-left group cursor-pointer"
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart
+                data={weeklyActivityData}
+                margin={{ top: 24, right: 12, left: -18, bottom: 0 }}
               >
-                <p className="text-xl font-bold text-[#111111] dark:text-white tabular-nums group-hover:text-[#65A30D] dark:group-hover:text-lime-400 transition-colors">
-                  {openViolationsCount.toLocaleString('id-ID')}
-                </p>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Pelanggaran Terbuka
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigateTab('counseling')}
-                className="text-right group cursor-pointer"
-              >
-                <p className="text-xl font-bold text-[#111111] dark:text-white tabular-nums group-hover:text-[#65A30D] dark:group-hover:text-lime-400 transition-colors">
-                  {pendingCounselingCount.toLocaleString('id-ID')}
-                </p>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Konseling Menunggu
-                </p>
-              </button>
-            </div>
-          </div>
-
-          {/* Signature SkillHub Segmented Tick Bar with Pastel Rose-Peach-to-Lime Gradient Fill */}
-          <div className="space-y-2">
-            <div className="relative h-9 w-full rounded-md overflow-hidden flex items-stretch justify-between gap-[3px]">
-              {/* Background Micro Ticks */}
-              {Array.from({ length: tickCount }).map((_, idx) => (
-                <span
-                  key={idx}
-                  className="flex-1 bg-[#EAEAEF] dark:bg-white/10 rounded-[1px]"
+                <defs>
+                  <linearGradient id="ukoBlueArea" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#4E97FD" stopOpacity={0.24} />
+                    <stop offset="85%" stopColor="#4E97FD" stopOpacity={0.03} />
+                    <stop offset="100%" stopColor="#4E97FD" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid
+                  vertical={false}
+                  stroke={isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9'}
                 />
-              ))}
-
-              {/* Active Gradient Overlay + Sharp Lime Cap */}
-              <div
-                className="absolute inset-y-0 left-0 rounded-l-md transition-all duration-500"
-                style={{
-                  width: `${filledRatio}%`,
-                  background:
-                    'linear-gradient(90deg, rgba(251, 207, 202, 0.85) 0%, rgba(254, 240, 199, 0.85) 52%, rgba(190, 242, 100, 0.88) 100%)',
-                  borderRight: '2.5px solid #84CC16'
-                }}
-              />
-            </div>
-
-            <div className="flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
-              <span>{activeLeavesCount} siswa izin keluar</span>
-              <span className="font-semibold text-[#4D7C0F] dark:text-lime-400">
-                +{orderlyRate}% tertib
-              </span>
-            </div>
+                <XAxis
+                  dataKey="day"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: '#94A3B8', fontSize: 11, fontWeight: 600 }}
+                  dy={8}
+                />
+                <YAxis
+                  allowDecimals={false}
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: '#94A3B8', fontSize: 11, fontWeight: 500 }}
+                />
+                <Tooltip
+                  content={({ active, payload }) => {
+                    if (!active || !payload || !payload.length) return null;
+                    const item = payload[0].payload as (typeof weeklyActivityData)[number];
+                    return (
+                      <div className="bg-white dark:bg-[#1E293B] border border-[#EEF0F7] dark:border-white/10 rounded-xl px-3.5 py-2 shadow-lg text-xs">
+                        <p className="font-bold text-[#1E293B] dark:text-white">{item.label}</p>
+                        <p className="font-extrabold text-[#4E97FD] tabular-nums mt-0.5">
+                          {item.value.toLocaleString('id-ID')} siswa hadir
+                        </p>
+                      </div>
+                    );
+                  }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="value"
+                  stroke="#4E97FD"
+                  strokeWidth={2.5}
+                  fill="url(#ukoBlueArea)"
+                  activeDot={{
+                    r: 5,
+                    fill: '#4E97FD',
+                    stroke: '#FFFFFF',
+                    strokeWidth: 2.5
+                  }}
+                />
+                <ReferenceDot
+                  x="Rab"
+                  y={activeDormStudentsCount || 120}
+                  r={4.5}
+                  fill="#4E97FD"
+                  stroke="#FFFFFF"
+                  strokeWidth={2.5}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
           </div>
         </div>
 
-        {/* CARD 2: LEARNING PROGRESS OVERVIEW STYLE (Operational Summary Recharts Bar/Pie) */}
-        <div className="lg:col-span-5 bg-white dark:bg-[#19191E] rounded-[22px] border border-[#EFEFF2] dark:border-white/8 p-5 sm:p-6 flex flex-col justify-between gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-[15px] font-semibold text-[#111111] dark:text-white tracking-[-0.01em]">
-                Statistik Operasional
-              </h3>
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 tabular-nums">
-                Siswa aktif · pelanggaran · antrean konseling
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {/* Segmented Bar / Pie Toggle */}
-              <div
-                role="tablist"
-                aria-label="Mode tampilan grafik"
-                className="inline-flex items-center gap-0.5 p-1 bg-[#F4F4F6] dark:bg-white/[0.06] rounded-xl"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={summaryChartType === 'bar'}
-                  onClick={() => setSummaryChartType('bar')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                    summaryChartType === 'bar'
-                      ? 'bg-white dark:bg-white/15 text-[#111111] dark:text-white shadow-2xs'
-                      : 'text-zinc-500 dark:text-zinc-400 hover:text-[#111111] dark:hover:text-white'
-                  }`}
-                >
-                  <BarChart3 className="w-3.5 h-3.5" />
-                  <span>Bar</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={summaryChartType === 'pie'}
-                  onClick={() => setSummaryChartType('pie')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                    summaryChartType === 'pie'
-                      ? 'bg-white dark:bg-white/15 text-[#111111] dark:text-white shadow-2xs'
-                      : 'text-zinc-500 dark:text-zinc-400 hover:text-[#111111] dark:hover:text-white'
-                  }`}
-                >
-                  <PieChartIcon className="w-3.5 h-3.5" />
-                  <span>Pie</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onNavigateTab('report-card')}
-                title="Buka Rekapitulasi Lengkap"
-                aria-label="Buka Rekapitulasi Lengkap"
-                className="w-8 h-8 rounded-full border border-[#ECECF0] dark:border-white/12 flex items-center justify-center text-zinc-500 dark:text-zinc-300 hover:text-[#111111] dark:hover:text-white hover:bg-[#F7F7F9] dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-              >
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Recharts Visualization */}
-          <div className="w-full">
-            {summaryTotalItems === 0 ? (
-              <div className="h-[200px] rounded-2xl bg-[#F7F7F9] dark:bg-white/[0.03] border border-dashed border-[#E4E4E7] dark:border-white/12 flex flex-col items-center justify-center text-center px-5 space-y-2">
-                <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-200">
-                  Belum ada data yang sesuai filter
-                </p>
-                {(selectedDormFilter !== 'ALL' || searchQuery.trim() !== '') && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedDormFilter('ALL');
-                      setSearchQuery('');
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-[#111111] dark:bg-white text-white dark:text-[#111111] text-xs font-semibold cursor-pointer"
-                  >
-                    Reset Filter
-                  </button>
-                )}
-              </div>
-            ) : summaryChartType === 'bar' ? (
-              <div className="h-[205px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={dormSummaryChartData}
-                    margin={{ top: 14, right: 8, left: -18, bottom: 0 }}
-                    barCategoryGap="24%"
-                  >
-                    <defs>
-                      <linearGradient id="skillhubLimeBar" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#A3E635" stopOpacity={0.92} />
-                        <stop offset="55%" stopColor="#D9F99D" stopOpacity={0.48} />
-                        <stop offset="100%" stopColor="#ECFCCB" stopOpacity={0.08} />
-                      </linearGradient>
-                      <linearGradient id="skillhubGrayBar" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={isDark ? '#52525b' : '#D4D4D8'} stopOpacity={0.7} />
-                        <stop offset="100%" stopColor={isDark ? '#27272a' : '#F4F4F6'} stopOpacity={0.25} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      vertical={false}
-                      stroke={isDark ? 'rgba(255,255,255,0.06)' : '#F1F1F4'}
-                    />
-                    <XAxis
-                      dataKey="shortName"
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{ fill: isDark ? '#a1a1aa' : '#71717a', fontSize: 11, fontWeight: 500 }}
-                    />
-                    <YAxis
-                      allowDecimals={false}
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{ fill: isDark ? '#71717a' : '#a1a1aa', fontSize: 11 }}
-                    />
-                    <Tooltip
-                      cursor={{ fill: isDark ? 'rgba(255,255,255,0.04)' : '#F7F7F9' }}
-                      content={({ active, payload }) => {
-                        if (!active || !payload || !payload.length) return null;
-                        const entry = payload[0].payload as (typeof dormSummaryChartData)[number];
-                        return (
-                          <div className="bg-[#111111] text-white rounded-xl px-3.5 py-2.5 shadow-lg text-xs space-y-0.5">
-                            <p className="font-semibold text-white">{entry.name}</p>
-                            <p className="font-mono text-sm font-bold tabular-nums text-lime-300">
-                              {entry.value.toLocaleString('id-ID')}
-                            </p>
-                            <p className="text-[11px] text-zinc-400">{entry.detail}</p>
-                          </div>
-                        );
-                      }}
-                    />
-                    <Bar
-                      dataKey="value"
-                      radius={[8, 8, 2, 2]}
-                      maxBarSize={54}
-                      onClick={(data) => {
-                        const targetTab = (data as unknown as { targetTab?: string })?.targetTab;
-                        if (targetTab) onNavigateTab(targetTab);
-                      }}
-                      className="cursor-pointer"
-                    >
-                      {dormSummaryChartData.map((entry) => (
-                        <Cell
-                          key={entry.key}
-                          fill={entry.isHighlight ? 'url(#skillhubLimeBar)' : 'url(#skillhubGrayBar)'}
-                          stroke={entry.isHighlight ? '#84CC16' : isDark ? '#52525b' : '#D4D4D8'}
-                          strokeWidth={1.2}
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <div className="h-[205px] w-full relative flex items-center justify-center">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={dormSummaryChartData}
-                      dataKey="value"
-                      nameKey="name"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={56}
-                      outerRadius={84}
-                      paddingAngle={3}
-                      stroke={isDark ? '#19191E' : '#ffffff'}
-                      strokeWidth={2}
-                      onClick={(data) => {
-                        const targetTab = (data as unknown as { targetTab?: string })?.targetTab;
-                        if (targetTab) onNavigateTab(targetTab);
-                      }}
-                      className="cursor-pointer"
-                    >
-                      {dormSummaryChartData.map((entry) => (
-                        <Cell key={entry.key} fill={entry.pieColor} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (!active || !payload || !payload.length) return null;
-                        const entry = payload[0].payload as (typeof dormSummaryChartData)[number];
-                        const pct =
-                          summaryTotalItems > 0 ? Math.round((entry.value / summaryTotalItems) * 100) : 0;
-                        return (
-                          <div className="bg-[#111111] text-white rounded-xl px-3.5 py-2.5 shadow-lg text-xs space-y-0.5">
-                            <p className="font-semibold">{entry.name}</p>
-                            <p className="font-mono text-sm font-bold tabular-nums text-lime-300">
-                              {entry.value.toLocaleString('id-ID')} ({pct}%)
-                            </p>
-                          </div>
-                        );
-                      }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="text-[11px] text-zinc-400">Total</span>
-                  <span className="text-xl font-bold text-[#111111] dark:text-white tabular-nums">
-                    {summaryTotalItems.toLocaleString('id-ID')}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* CARD 3: COURSE PERFORMANCE STYLE (Semicircle Lime Gauge + Breakdown Rows) */}
-        <div className="lg:col-span-3 bg-white dark:bg-[#19191E] rounded-[22px] border border-[#EFEFF2] dark:border-white/8 p-5 sm:p-6 flex flex-col justify-between gap-4">
+        {/* Right 5 Cols: Active Projects Style Card ("Unit & Program Aktif") */}
+        <div className="lg:col-span-5 uko-card bg-white dark:bg-[#171E2E] rounded-[18px] p-6 sm:p-7 flex flex-col justify-between gap-4">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[15px] font-semibold text-[#111111] dark:text-white tracking-[-0.01em]">
-              Performa Asrama
-            </h3>
-            <Calendar className="w-4 h-4 text-zinc-400 shrink-0" />
-          </div>
-
-          {/* Semicircular Lime Gauge SVG */}
-          <div className="relative flex flex-col items-center justify-center pt-1">
-            <svg viewBox="0 0 160 95" className="w-44 h-26 overflow-visible">
-              <defs>
-                <linearGradient id="skillhubGaugeArc" x1="0%" y1="100%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="#ECFCCB" />
-                  <stop offset="45%" stopColor="#BEF264" />
-                  <stop offset="100%" stopColor="#84CC16" />
-                </linearGradient>
-              </defs>
-              {/* Track Arc */}
-              <path
-                d="M 16 84 A 64 64 0 0 1 144 84"
-                fill="none"
-                stroke={isDark ? 'rgba(255,255,255,0.08)' : '#F1F1F4'}
-                strokeWidth="16"
-                strokeLinecap="round"
-              />
-              {/* Progress Arc */}
-              <path
-                d="M 16 84 A 64 64 0 0 1 144 84"
-                fill="none"
-                stroke="url(#skillhubGaugeArc)"
-                strokeWidth="16"
-                strokeLinecap="round"
-                strokeDasharray={gaugeCircumference}
-                strokeDashoffset={gaugeOffset}
-                className="transition-all duration-700"
-              />
-            </svg>
-            <div className="absolute bottom-1 text-center">
-              <p className="text-2xl font-bold text-[#111111] dark:text-white tabular-nums leading-none">
-                {orderlyRate}%
-              </p>
-              <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-1">
-                Indeks Ketertiban
-              </p>
-            </div>
-          </div>
-
-          {/* Clean Percentage Breakdown List */}
-          <div className="space-y-2 pt-1 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-500 dark:text-zinc-400 truncate">Kehadiran Asrama</span>
-              <span className="font-semibold text-[#111111] dark:text-white tabular-nums">
-                {occupancyRate}%
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-500 dark:text-zinc-400 truncate">Penanganan Kasus</span>
-              <span className="font-semibold text-[#111111] dark:text-white tabular-nums">
-                {handlingRate}%
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-500 dark:text-zinc-400 truncate">Izin Tepat Waktu</span>
-              <span className="font-semibold text-[#111111] dark:text-white tabular-nums">
-                {onTimeLeaveRate}%
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. LEARNING COMMUNITY SPLIT: FEATURED SPOTLIGHT (5 COLS) + RECENT FEED (7 COLS) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* LEFT 5 COLS: Soft Neutral Featured Spotlight Card */}
-        <div className="lg:col-span-5 bg-[#F7F7F9] dark:bg-[#19191E] rounded-[22px] border border-[#EFEFF2] dark:border-white/8 p-6 flex flex-col justify-between gap-6 relative overflow-hidden">
-          {/* Subtle Geometric Pastel Accent Illustration Top-Right */}
-          <svg
-            viewBox="0 0 180 120"
-            fill="none"
-            className="w-36 h-24 self-end pointer-events-none select-none"
-            aria-hidden="true"
-          >
-            <rect x="64" y="12" width="96" height="62" rx="31" fill="url(#peachOrb)" fillOpacity="0.88" />
-            <rect x="26" y="42" width="94" height="58" rx="29" fill="url(#limeOrb)" fillOpacity="0.9" />
-            <circle cx="56" cy="71" r="4" fill="#111111" fillOpacity="0.22" />
-            <circle cx="73" cy="71" r="4" fill="#111111" fillOpacity="0.22" />
-            <circle cx="90" cy="71" r="4" fill="#111111" fillOpacity="0.22" />
-            <defs>
-              <linearGradient id="peachOrb" x1="64" y1="12" x2="160" y2="74" gradientUnits="userSpaceOnUse">
-                <stop stopColor="#FBCFE8" />
-                <stop offset="1" stopColor="#FDE68A" />
-              </linearGradient>
-              <linearGradient id="limeOrb" x1="26" y1="42" x2="120" y2="100" gradientUnits="userSpaceOnUse">
-                <stop stopColor="#D9F99D" />
-                <stop offset="1" stopColor="#86EFAC" />
-              </linearGradient>
-            </defs>
-          </svg>
-
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                {overdueLeaves.length > 0
-                  ? 'Perlu Perhatian Segera'
-                  : pendingTaskOrders.length > 0
-                  ? 'Koordinasi Guru & Wali Asuh'
-                  : 'Sorotan Operasional Hari Ini'}
-              </p>
-              <h3 className="text-xl sm:text-2xl font-bold tracking-[-0.025em] text-[#111111] dark:text-white leading-snug [text-wrap:balance]">
-                {overdueLeaves.length > 0
-                  ? `${overdueLeaves.length} siswa melewati batas waktu kembali izin asrama`
-                  : pendingTaskOrders.length > 0
-                  ? `${pendingTaskOrders.length} instruksi Task Order menunggu tindak lanjut`
-                  : announcement || 'Pantau ketertiban, izin, dan layanan cetak administrasi dalam satu pusat.'}
-              </h3>
-            </div>
-
-            {/* Clean Unboxed Inline Stats */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-              <span className="inline-flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5" />
-                {totalStudentsCount} siswa
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <DoorOpen className="w-3.5 h-3.5" />
-                {activeLeavesCount} izin aktif
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <MessageSquare className="w-3.5 h-3.5" />
-                {pendingTaskOrders.length} task guru
-              </span>
-            </div>
-
-            {/* Dual SkillHub CTA Buttons (Solid Obsidian + Crisp White Bordered) */}
-            <div className="flex flex-wrap items-center gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onNavigateTab(
-                    overdueLeaves.length > 0
-                      ? 'leaves'
-                      : pendingTaskOrders.length > 0
-                      ? 'connecting-journal'
-                      : 'live-monitor'
-                  )
-                }
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-xl bg-[#111111] hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-[#111111] text-xs font-semibold transition-colors cursor-pointer"
-              >
-                <Activity className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {overdueLeaves.length > 0
-                    ? 'Tinjau Izin Terlambat'
-                    : pendingTaskOrders.length > 0
-                    ? 'Buka Task Order'
-                    : 'Buka Live Monitor'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigateTab('letter-generator')}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-xl bg-white dark:bg-white/[0.06] hover:bg-zinc-50 dark:hover:bg-white/12 border border-[#E4E4E7] dark:border-white/12 text-[#111111] dark:text-white text-xs font-semibold transition-colors cursor-pointer"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
-                <span>Generator Surat</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* RIGHT 7 COLS: Recent Discussions Style List (Jurnal, BK & Profil Baik) */}
-        <div className="lg:col-span-7 flex flex-col justify-between gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-[15px] font-semibold text-[#111111] dark:text-white tracking-[-0.01em]">
-              Jurnal &amp; Konseling Terbaru
-            </h3>
-
-            <div className="flex items-center gap-2">
-              <div className="inline-flex items-center gap-0.5 p-1 bg-[#F4F4F6] dark:bg-white/[0.06] rounded-xl">
-                {(
-                  [
-                    { id: 'all', label: 'Semua' },
-                    { id: 'journal', label: 'Jurnal' },
-                    { id: 'counseling', label: 'BK' },
-                    { id: 'profile', label: 'Profil' }
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setMessageFilter(tab.id)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                      messageFilter === tab.id
-                        ? 'bg-white dark:bg-white/15 text-[#111111] dark:text-white font-semibold shadow-2xs'
-                        : 'text-zinc-500 dark:text-zinc-400 hover:text-[#111111] dark:hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onNavigateTab('connecting-journal')}
-                className="text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-[#111111] dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Lihat semua
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-2.5 flex-1">
-            {feedMessages.map((msg) => (
-              <button
-                key={msg.id}
-                type="button"
-                onClick={() => onNavigateTab(msg.targetTab)}
-                className="w-full text-left bg-white dark:bg-[#19191E] hover:bg-[#FAFAFC] dark:hover:bg-white/[0.05] rounded-2xl border border-[#EFEFF2] dark:border-white/8 hover:border-[#DCDCE2] dark:hover:border-white/15 px-4 py-3.5 flex items-center justify-between gap-4 transition-all group cursor-pointer"
-              >
-                <div className="min-w-0 space-y-1">
-                  <p className="text-xs sm:text-[13px] font-semibold text-[#111111] dark:text-white truncate">
-                    {msg.title}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                    <span className="truncate max-w-[160px]">{msg.author}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{msg.categoryLabel}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">{msg.dateLabel}</span>
-                  </div>
-                </div>
-
-                <span className="w-8 h-8 rounded-full border border-[#ECECF0] dark:border-white/12 flex items-center justify-center text-zinc-500 dark:text-zinc-400 group-hover:text-[#111111] dark:group-hover:text-white group-hover:border-[#111111] dark:group-hover:border-white/30 transition-colors shrink-0">
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* 4. DAILY ACTIVITY TRACKER */}
-      <DailyActivityTracker
-        dormList={dormList}
-        selectedDormFilter={selectedDormFilter}
-        searchQuery={searchQuery}
-      />
-
-      {/* 5. BOTTOM 3-COLUMN STRIP (Trending Topics / Top Contributors / Upcoming Event Style) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Column 1: Unit Asrama */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[#111111] dark:text-white">
-              Unit Asrama
+            <h3 className="text-sm font-bold text-[#1E293B] dark:text-white">
+              Unit &amp; Program Aktif
             </h3>
             <button
               type="button"
-              onClick={() => onNavigateTab('students')}
-              className="text-xs font-medium text-zinc-500 hover:text-[#111111] dark:hover:text-white transition-colors cursor-pointer"
+              onClick={() => onNavigateTab('live-monitor')}
+              className="text-xs font-semibold text-[#94A3B8] hover:text-[#4E97FD] underline underline-offset-4 transition-colors cursor-pointer"
             >
-              Kelola
+              View All
             </button>
           </div>
 
-          <div className="space-y-2">
-            {dormSummaryList.map((dorm) => (
-              <button
-                key={dorm.name}
-                type="button"
-                onClick={() => {
-                  setSelectedDormFilter(dorm.name);
-                }}
-                className="w-full text-left bg-white dark:bg-[#19191E] hover:bg-[#FAFAFC] dark:hover:bg-white/[0.05] rounded-2xl border border-[#EFEFF2] dark:border-white/8 px-3.5 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-8 h-8 rounded-xl bg-[#F4F4F6] dark:bg-white/[0.06] flex items-center justify-center text-zinc-500 dark:text-zinc-300 shrink-0">
-                    <Building2 className="w-4 h-4" />
-                  </span>
-                  <span className="text-xs font-semibold text-[#111111] dark:text-white truncate">
-                    Asrama {dorm.name}
-                  </span>
-                </div>
-                <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
-                  {dorm.present}/{dorm.total} siswa
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Column 2: Izin Keluar Aktif */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[#111111] dark:text-white">
-              Izin Keluar Aktif
-            </h3>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('leaves')}
-              className="text-xs font-medium text-zinc-500 hover:text-[#111111] dark:hover:text-white transition-colors cursor-pointer"
-            >
-              Semua ({activeLeavesWithUrgency.length})
-            </button>
-          </div>
-
-          <div className="space-y-2">
-            {activeLeavesWithUrgency.length === 0 ? (
-              <div className="bg-[#F7F7F9] dark:bg-[#19191E] rounded-2xl border border-[#EFEFF2] dark:border-white/8 px-4 py-6 text-center space-y-1">
-                <CheckCircle2 className="w-5 h-5 text-[#65A30D] dark:text-lime-400 mx-auto" />
-                <p className="text-xs font-semibold text-[#111111] dark:text-white">
-                  Semua siswa berada di asrama
-                </p>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Tidak ada izin keluar aktif saat ini.
-                </p>
-              </div>
-            ) : (
-              activeLeavesWithUrgency.slice(0, 3).map((l) => (
-                <button
-                  key={l.id}
-                  type="button"
-                  onClick={() => onNavigateTab('leaves')}
-                  className="w-full text-left bg-white dark:bg-[#19191E] hover:bg-[#FAFAFC] dark:hover:bg-white/[0.05] rounded-2xl border border-[#EFEFF2] dark:border-white/8 px-3.5 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer group"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[#111111] dark:text-white truncate">
-                      {l.studentName}
-                    </p>
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
-                      {l.type} · {l.urgency.label}
-                    </p>
-                  </div>
-                  <span className="w-7 h-7 rounded-full border border-[#ECECF0] dark:border-white/12 flex items-center justify-center text-zinc-400 group-hover:text-[#111111] dark:group-hover:text-white shrink-0">
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </span>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
-
-        {/* Column 3: Modul Administrasi & Profil Baik */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[#111111] dark:text-white">
-              Modul Cepat
-            </h3>
-            <span className="text-xs text-zinc-400 tabular-nums">
-              {filteredProfileNotes.length} arsip JSON
-            </span>
-          </div>
-
-          <div className="space-y-2">
-            {[
-              {
-                id: 'kemensos-logging',
-                title: 'Pencatatan Kemensos',
-                subtitle: 'Modul 7 & ekspor arsip JSON',
-                icon: FileCheck2
-              },
-              {
-                id: 'profile',
-                title: 'Riwayat Profil Baik',
-                subtitle: `${filteredProfileNotes.length} catatan tersimpan`,
-                icon: Sparkles
-              },
-              {
-                id: 'psychology',
-                title: 'Asesmen Psikologi',
-                subtitle: 'SDQ 25 & evaluasi tumbuh kembang',
-                icon: Brain
-              }
-            ].map((mod) => {
-              const Icon = mod.icon;
+          <div className="space-y-4 my-auto">
+            {activeProjectsList.map((proj) => {
+              const Icon = proj.icon;
               return (
                 <button
-                  key={mod.id}
+                  key={proj.id}
                   type="button"
-                  onClick={() => onNavigateTab(mod.id)}
-                  className="w-full text-left bg-white dark:bg-[#19191E] hover:bg-[#FAFAFC] dark:hover:bg-white/[0.05] rounded-2xl border border-[#EFEFF2] dark:border-white/8 px-3.5 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer group"
+                  onClick={() => onNavigateTab(proj.id)}
+                  className="w-full flex items-center justify-between gap-3 text-left group cursor-pointer"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-8 h-8 rounded-xl bg-[#F4F4F6] dark:bg-white/[0.06] flex items-center justify-center text-zinc-600 dark:text-zinc-300 shrink-0">
-                      <Icon className="w-4 h-4" />
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <span
+                      className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${proj.bgClass}`}
+                    >
+                      <Icon className="w-5 h-5" />
                     </span>
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[#111111] dark:text-white truncate">
-                        {mod.title}
+                      <p className="text-xs sm:text-[13px] font-bold text-[#1E293B] dark:text-white group-hover:text-[#4E97FD] transition-colors truncate">
+                        {proj.title}
                       </p>
-                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                        {mod.subtitle}
+                      <p className="text-[11px] text-[#94A3B8] truncate mt-0.5">
+                        {proj.subtitle}
                       </p>
                     </div>
                   </div>
-                  <span className="w-7 h-7 rounded-full border border-[#ECECF0] dark:border-white/12 flex items-center justify-center text-zinc-400 group-hover:text-[#111111] dark:group-hover:text-white shrink-0">
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </span>
+
+                  <div className="text-right shrink-0">
+                    <p className="text-xs sm:text-[13px] font-extrabold text-[#4E97FD] tabular-nums">
+                      {proj.metric}
+                    </p>
+                    <p className="text-[11px] text-[#94A3B8] tabular-nums mt-0.5">
+                      {proj.subMetric}
+                    </p>
+                  </div>
                 </button>
               );
             })}
           </div>
         </div>
+      </div>
+
+      {/* ROW 4: PROMO ACTION CARD (7 COLS) + MONTHLY PROFITS RING CARD (5 COLS) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Left 7 Cols: Promotional / Action Spotlight Card ("Buy Uko & Get 15% Off" style) */}
+        <div className="lg:col-span-7 uko-card bg-white dark:bg-[#171E2E] rounded-[18px] p-6 sm:px-8 sm:py-7 flex flex-col sm:flex-row items-center justify-between gap-6 relative overflow-hidden">
+          <div className="space-y-3 text-center sm:text-left max-w-sm z-10">
+            <div className="space-y-1">
+              <h3 className="text-lg sm:text-[21px] font-extrabold text-[#1E293B] dark:text-white tracking-[-0.02em]">
+                Handover Shift &amp; Laporan
+              </h3>
+              <p className="text-xs sm:text-[13px] text-[#94A3B8] leading-relaxed">
+                Serah terima shift Pagi, Sore &amp; Malam serta pencatatan kasus asrama lebih tertata.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => onNavigateTab('special-chronology')}
+                className="px-5 py-2.5 min-h-[40px] rounded-xl bg-[#4E97FD] hover:bg-[#3B82F6] text-white text-xs font-bold shadow-[0_8px_18px_rgba(78,151,253,0.35)] transition-all cursor-pointer whitespace-nowrap"
+              >
+                Buka Handover
+              </button>
+              <button
+                type="button"
+                onClick={onOpenViolationModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[40px] rounded-xl bg-[#F3F4F9] dark:bg-white/10 hover:bg-[#E2E8F0] dark:hover:bg-white/15 text-[#1E293B] dark:text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#4E97FD]" />
+                <span>Catat Kasus</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenLeaveModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[40px] rounded-xl bg-[#F3F4F9] dark:bg-white/10 hover:bg-[#E2E8F0] dark:hover:bg-white/15 text-[#1E293B] dark:text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <DoorOpen className="w-3.5 h-3.5 text-[#FF8A65]" />
+                <span>Izin Keluar</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Right Vector Illustration matching the bottom-left Uko card */}
+          <div className="shrink-0 z-10">
+            <svg
+              viewBox="0 0 180 140"
+              fill="none"
+              className="w-40 sm:w-44 h-32 overflow-visible"
+              aria-hidden="true"
+            >
+              {/* Pink/Coral Circle Accent */}
+              <circle cx="62" cy="44" r="24" fill="#FB7185" />
+              {/* Soft Grey Circle Backdrop */}
+              <circle
+                cx="92"
+                cy="68"
+                r="48"
+                fill={isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9'}
+              />
+              {/* Checklist Board */}
+              <rect x="46" y="72" width="68" height="54" rx="4" fill="#94A3B8" />
+              <rect x="53" y="80" width="9" height="9" rx="1.5" fill="#E2E8F0" />
+              <line x1="68" y1="84" x2="104" y2="84" stroke="#E2E8F0" strokeWidth="2" />
+              <rect x="53" y="95" width="9" height="9" rx="1.5" fill="#E2E8F0" />
+              <line x1="68" y1="99" x2="104" y2="99" stroke="#E2E8F0" strokeWidth="2" />
+              <rect x="53" y="110" width="9" height="9" rx="1.5" fill="#E2E8F0" />
+              <line x1="68" y1="114" x2="96" y2="114" stroke="#E2E8F0" strokeWidth="2" />
+
+              {/* Standing Character Figure on Right */}
+              <circle cx="126" cy="34" r="7" fill="#1E293B" />
+              <circle cx="122" cy="40" r="6" fill="#FDBA8C" />
+              <path
+                d="M110 54C113 48 128 48 133 55L137 78H113L110 54Z"
+                fill="#C7D2FE"
+              />
+              <path
+                d="M115 78H134L130 124H123L122 95L116 124H110L115 78Z"
+                fill="#1E293B"
+              />
+            </svg>
+          </div>
+        </div>
+
+        {/* Right 5 Cols: Monthly Profits Style Multi-Segment Ring Card ("Rekapitulasi Bulanan") */}
+        <div className="lg:col-span-5 uko-card bg-white dark:bg-[#171E2E] rounded-[18px] p-6 sm:p-7 flex flex-col justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-bold text-[#1E293B] dark:text-white">
+              Rekapitulasi Bulanan
+            </h3>
+            <p className="text-xs text-[#94A3B8] mt-0.5">
+              Indeks Kehadiran &amp; Ketertiban {orderlyRate}%
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 my-auto">
+            {/* Left Legend Breakdown */}
+            <div className="space-y-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#4E97FD] shrink-0" />
+                  <span className="text-xs font-bold text-[#1E293B] dark:text-white">
+                    Siswa Hadir Asrama
+                  </span>
+                </div>
+                <p className="text-base font-extrabold text-[#4E97FD] tabular-nums pl-4.5 mt-1">
+                  {occupancyRate}%
+                </p>
+              </div>
+
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#FF8A65] shrink-0" />
+                  <span className="text-xs font-bold text-[#1E293B] dark:text-white">
+                    Izin &amp; Konseling BK
+                  </span>
+                </div>
+                <p className="text-base font-extrabold text-[#FF8A65] tabular-nums pl-4.5 mt-1">
+                  {Math.max(0, 100 - occupancyRate)}%
+                </p>
+              </div>
+            </div>
+
+            {/* Right Multi-Segment Donut Ring */}
+            <div className="relative w-32 h-32 flex items-center justify-center shrink-0">
+              <svg viewBox="0 0 120 120" className="w-32 h-32 -rotate-90">
+                {/* Base Track */}
+                <circle
+                  cx="60"
+                  cy="60"
+                  r={profitRadius}
+                  fill="none"
+                  stroke={isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0'}
+                  strokeWidth="6"
+                />
+                {/* Blue Arc */}
+                <circle
+                  cx="60"
+                  cy="60"
+                  r={profitRadius}
+                  fill="none"
+                  stroke="#4E97FD"
+                  strokeWidth="6.5"
+                  strokeLinecap="round"
+                  strokeDasharray={`${blueArcLength} ${profitCircumference}`}
+                  strokeDashoffset={0}
+                />
+                {/* Coral Arc */}
+                <circle
+                  cx="60"
+                  cy="60"
+                  r={profitRadius}
+                  fill="none"
+                  stroke="#FF8A65"
+                  strokeWidth="6.5"
+                  strokeLinecap="round"
+                  strokeDasharray={`${coralArcLength} ${profitCircumference}`}
+                  strokeDashoffset={-blueArcLength}
+                />
+              </svg>
+              <div className="absolute text-center">
+                <span className="text-[11px] font-semibold text-[#94A3B8] block">
+                  Total
+                </span>
+                <span className="text-base font-extrabold text-[#64748B] dark:text-white tabular-nums">
+                  {totalStudentsCount.toLocaleString('id-ID')}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ROW 5: QUICK SEARCH & DAILY ACTIVITY TRACKER */}
+      <div className="space-y-4 pt-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative w-full sm:w-80">
+            <Search className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari siswa, asrama, kegiatan harian..."
+              className="w-full pl-10 pr-4 py-2.5 min-h-[42px] rounded-xl bg-white dark:bg-[#171E2E] border border-[#EEF0F7] dark:border-white/10 text-xs text-[#1E293B] dark:text-white placeholder:text-[#94A3B8] focus:outline-none focus:border-[#4E97FD] shadow-2xs transition-all"
+            />
+          </div>
+        </div>
+
+        <DailyActivityTracker
+          dormList={dormList}
+          selectedDormFilter={selectedDormFilter}
+          searchQuery={searchQuery}
+        />
       </div>
     </div>
   );

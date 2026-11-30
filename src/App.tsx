@@ -116,6 +116,11 @@ import {
   loadUserAccountsSync,
   saveUserAccountsJSONDatabase
 } from './services/userAccounts';
+import { GoogleDriveSyncModal } from './components/GoogleDriveSyncModal';
+import {
+  getDriveAccessToken,
+  saveFullDatabaseToGoogleDrive
+} from './services/googleDriveJsonService';
 
 export default function App() {
   const [userAccounts, setUserAccounts] = useState<UserAccount[]>(loadUserAccountsSync);
@@ -148,9 +153,11 @@ export default function App() {
   const [userAccountsSubTab, setUserAccountsSubTab] = useState<'profile' | 'directory'>('profile');
   const [profileStudentId, setProfileStudentId] = useState<string>('');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
+  const [isCollapsedDesktop, setIsCollapsedDesktop] = useState<boolean>(true);
+  const [isDriveModalOpen, setIsDriveModalOpen] = useState<boolean>(false);
   const [glassTheme, setGlassTheme] = useState<'frost-white' | 'glass-black'>(() => {
     try {
-      const saved = localStorage.getItem('sr_ui_glass_theme');
+      const saved = localStorage.getItem('sr_ui_glass_theme_v3');
       return saved === 'glass-black' ? 'glass-black' : 'frost-white';
     } catch {
       return 'frost-white';
@@ -159,7 +166,7 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('sr_ui_glass_theme', glassTheme);
+      localStorage.setItem('sr_ui_glass_theme_v3', glassTheme);
     } catch {
       // Ignore storage errors
     }
@@ -579,6 +586,13 @@ export default function App() {
   };
 
   const backupDatabaseToDrive = useCallback(async () => {
+    // 1. Direct Google Drive JSON Cloud Sync when user is authenticated with Google Drive OAuth
+    if (getDriveAccessToken()) {
+      saveFullDatabaseToGoogleDrive().catch((err) => {
+        console.warn('Silent notice: Google Drive JSON auto-save skipped:', err);
+      });
+    }
+    // 2. Legacy Apps Script Webhook backup if configured
     if (!config.googleScriptUrl) return;
     try {
       await fetch(config.googleScriptUrl, {
@@ -592,6 +606,29 @@ export default function App() {
       console.warn('Silent notice: automated Drive backup skipped due to network/offline status:', e);
     }
   }, [config.googleScriptUrl]);
+
+  const handleDatabaseRestoredFromDrive = useCallback(() => {
+    setConfig(loadAppConfig());
+    setStudents(loadStudents());
+    setViolations(loadViolations());
+    setCounseling(loadCounseling());
+    setLeaves(loadLeaves());
+    setDailyJournals(loadDailyJournals());
+    setConnectingJournals(loadConnectingJournals());
+    setMeetingMinutes(loadMeetingMinutes());
+    setMedicalRecords(loadMedicalRecords());
+    setPrayerAttendance(loadPrayerAttendance());
+    setMenstruationRecords(loadMenstruationRecords());
+    setReports(loadReports());
+    setSpecialCases(loadSpecialChronologyCases());
+    setDormInspections(loadDormInspections());
+    setDormAssets(loadDormAssets());
+    setPsychologicalAssessments(loadPsychologicalAssessments());
+    setAssessmentResults(loadAssessmentResults());
+    setKemensosLogRecords(loadKemensosLogRecords());
+    setStudentDbLogs(loadStudentDatabaseLogs());
+    setUserAccounts(loadUserAccountsSync());
+  }, []);
 
 
   const handleSaveAssessmentResult = useCallback((assessment: AssessmentResult) => {
@@ -2672,6 +2709,8 @@ export default function App() {
           }}
           isOpenMobile={isMobileSidebarOpen}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
+          isCollapsedDesktop={isCollapsedDesktop}
+          onToggleCollapseDesktop={() => setIsCollapsedDesktop((prev) => !prev)}
           onLogout={handleLogout}
           userRole={userRole}
           currentUser={currentUser}
@@ -2679,14 +2718,20 @@ export default function App() {
           sidebarOrder={config.sidebarOrder}
         />
 
-        {/* Main Content Workspace Panel (Inset Rounded Pure White Canvas on Desktop) */}
-        <main className="flex-1 flex flex-col min-w-0 bg-white dark:bg-[#141417] md:my-2.5 md:mr-2.5 md:rounded-[24px] md:border md:border-[#EAEAEF] dark:md:border-white/10 md:shadow-[0_1px_3px_rgba(17,17,17,0.03)] overflow-x-clip">
+        {/* Main Content Workspace Panel (Uko Soft #F3F4F9 Canvas) */}
+        <main className="flex-1 flex flex-col min-w-0 bg-[#F3F4F9] dark:bg-[#0F1420] overflow-x-clip">
           <Header
             activeTabTitle={tabTitles[activeTab] || 'Dashboard'}
             config={effectiveConfig}
             isSyncing={isSyncing}
             onSync={() => syncCloudData(true)}
             onToggleMobileSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
+            onToggleCollapseDesktop={() => setIsCollapsedDesktop((prev) => !prev)}
+            onNavigateTab={setActiveTab}
+            pendingCount={
+              connectingJournals.filter((j) => j.status === 'Menunggu Respon').length +
+              leaves.filter((l) => l.status === 'Active').length
+            }
             onLogout={handleLogout}
             userRole={userRole}
             currentUser={currentUser}
@@ -2694,6 +2739,7 @@ export default function App() {
               setUserAccountsSubTab(subTab);
               setActiveTab('user-accounts');
             }}
+            onOpenDriveModal={() => setIsDriveModalOpen(true)}
             connectionStatus={connectionStatus}
             lastPingTime={lastPingTime}
             lastPushTime={lastPushTime}
@@ -2708,7 +2754,7 @@ export default function App() {
             onToggleGlassTheme={handleToggleGlassTheme}
           />
 
-          <div className="flex-1 px-3.5 pt-4 pb-24 sm:p-6 sm:pb-24 md:p-7 md:pb-8 space-y-5 md:space-y-6 overflow-y-auto overflow-x-hidden">
+          <div className="flex-1 px-4 pt-2 pb-24 sm:px-8 sm:pb-24 md:px-8 md:pb-8 space-y-5 md:space-y-6 overflow-y-auto overflow-x-hidden">
             {currentUser?.mustChangePassword && activeTab !== 'user-accounts' && (
               <div className="no-print bg-amber-50 dark:bg-amber-500/12 border border-amber-200 dark:border-amber-500/30 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -2723,7 +2769,7 @@ export default function App() {
                     setUserAccountsSubTab('profile');
                     setActiveTab('user-accounts');
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-[#111111] hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-[#111111] font-semibold text-xs shrink-0 cursor-pointer transition-colors"
+                  className="px-3 py-1.5 rounded-xl bg-[#4E97FD] hover:bg-[#3B82F6] text-white font-semibold text-xs shrink-0 cursor-pointer transition-colors"
                 >
                   Ubah Password Sekarang
                 </button>
@@ -2748,6 +2794,7 @@ export default function App() {
                 connectingJournals={connectingJournals}
                 announcement={announcement}
                 userRole={userRole}
+                currentUser={currentUser}
                 glassTheme={glassTheme}
                 onOpenViolationModal={() => {
                   setActiveTab('violations');
@@ -3099,6 +3146,15 @@ export default function App() {
         onSaveAssessment={handleSavePsychologicalAssessment}
         preselectedStudentId={portalStudentId}
         onShowToast={showToast}
+      />
+
+      {/* Google Drive JSON Storage & Google Picker Modal */}
+      <GoogleDriveSyncModal
+        isOpen={isDriveModalOpen}
+        onClose={() => setIsDriveModalOpen(false)}
+        onDatabaseRestored={handleDatabaseRestoredFromDrive}
+        onShowToast={showToast}
+        onAskConfirm={askConfirm}
       />
     </div>
   );

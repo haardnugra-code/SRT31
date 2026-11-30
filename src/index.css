@@ -7,36 +7,36 @@
 }
 
 :root {
-  --sh-shell-bg: #f4f4f6;
+  --sh-shell-bg: #f3f4f9;
   --sh-surface: #ffffff;
-  --sh-surface-subtle: #f7f7f9;
-  --sh-border: #ececf0;
-  --sh-border-strong: #e2e2e8;
-  --sh-ink: #111111;
-  --sh-ink-muted: #71717a;
-  --sh-lime: #84cc16;
-  --sh-lime-bright: #a3e635;
-  --sh-lime-soft: #ecfccb;
-  --sh-shadow-sm: 0 1px 3px rgba(17, 17, 17, 0.04);
-  --sh-shadow-md: 0 8px 28px rgba(17, 17, 17, 0.05);
-  --sh-shadow-popover: 0 16px 40px rgba(17, 17, 17, 0.1);
+  --sh-surface-subtle: #f7f8fc;
+  --sh-border: #eef0f7;
+  --sh-border-strong: #e2e8f0;
+  --sh-ink: #1e293b;
+  --sh-ink-muted: #94a3b8;
+  --sh-primary: #4e97fd;
+  --sh-coral: #ff8a65;
+  --sh-purple: #8b5cf6;
+  --sh-shadow-sm: 0 8px 24px rgba(37, 43, 66, 0.04);
+  --sh-shadow-md: 0 14px 34px rgba(37, 43, 66, 0.07);
+  --sh-shadow-popover: 0 18px 44px rgba(15, 23, 42, 0.12);
 }
 
 .dark {
   color-scheme: dark;
-  --sh-shell-bg: #0c0c0e;
-  --sh-surface: #141417;
-  --sh-surface-subtle: #1b1b20;
+  --sh-shell-bg: #0f1420;
+  --sh-surface: #171e2e;
+  --sh-surface-subtle: #1e2638;
   --sh-border: rgba(255, 255, 255, 0.08);
   --sh-border-strong: rgba(255, 255, 255, 0.14);
   --sh-ink: #f8fafc;
-  --sh-ink-muted: #a1a1aa;
-  --sh-lime: #a3e635;
-  --sh-lime-bright: #bef264;
-  --sh-lime-soft: rgba(163, 230, 53, 0.14);
-  --sh-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
-  --sh-shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
-  --sh-shadow-popover: 0 20px 52px rgba(0, 0, 0, 0.65);
+  --sh-ink-muted: #94a3b8;
+  --sh-primary: #4e97fd;
+  --sh-coral: #ff8a65;
+  --sh-purple: #a78bfa;
+  --sh-shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --sh-shadow-md: 0 14px 36px rgba(0, 0, 0, 0.5);
+  --sh-shadow-popover: 0 24px 56px rgba(0, 0, 0, 0.7);
 }
 
 body {
@@ -164,7 +164,7 @@ body {
 }
 
 /* ==========================================
-   MINIMALIST CLEAN SHELL & SURFACE SYSTEM
+   UKO SOFT DASHBOARD SHELL SYSTEM
    ========================================== */
 
 .glass-app-canvas {
@@ -181,8 +181,8 @@ body {
 
 .glass-panel-strong {
   background-color: var(--sh-surface);
-  border: 1px solid var(--sh-border);
-  box-shadow: var(--sh-shadow-sm);
+  border: 1px solid var(--sh-border-strong);
+  box-shadow: var(--sh-shadow-md);
   transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -198,17 +198,11 @@ body {
   box-shadow: var(--sh-shadow-popover);
 }
 
-/* Harmonize legacy cards across secondary tabs inside clean SkillHub workspace */
-.glass-ui main .bg-white:not(.no-glass) {
-  background-color: #ffffff;
-  border-color: #ececf0;
-  box-shadow: 0 1px 2px rgba(17, 17, 17, 0.03);
-}
-
-.dark .glass-ui main .bg-white:not(.no-glass):not([class*="dark:bg-"]) {
-  background-color: #f8fafc;
-  color: #111111;
-  border-color: rgba(255, 255, 255, 0.16);
+.uko-card {
+  background-color: var(--sh-surface);
+  border-radius: 18px;
+  border: 1px solid var(--sh-border);
+  box-shadow: var(--sh-shadow-sm);
 }
 
 @media print {
@@ -218,8 +212,7 @@ body {
   .glass-panel-strong,
   .glass-surface-subtle,
   .glass-popover,
-  .glass-ui main .bg-white,
-  .dark .glass-ui main .bg-white {
+  .uko-card {
     background: #ffffff !important;
     background-image: none !important;
     color: #000000 !important;

@@ -56,7 +56,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     "Asrama Dewi Sartika"
   ],
   logoKiriUrl: "https://lh3.googleusercontent.com/d/1m4voglUO4iLNJ1Pz-ygtKbYstpCwOhOJ",
-  logoKananUrl: "https://lh3.googleusercontent.com/d/1rNFA7Zb_jx0c8yAX0gisbzH-EjdoNGtg",
+  logoKananUrl: "/assets/aistudio/17525715352913_37e341b6.png",
   watermarkOpacity: 0.04,
   semester: 'Genap',
   academicYear: '2025/2026',
@@ -988,12 +988,14 @@ export interface FullDatabaseBackup {
   studentDatabaseLogs?: StudentDatabaseLog[];
   userAccounts?: UserAccount[];
   shiftHandoverReports?: ShiftHandoverReport[];
+  reports?: Record<string, ReportCardData>;
+  assessmentResults?: AssessmentResult[];
 }
 
 export function exportFullDatabaseJSON(): FullDatabaseBackup {
   return {
     exportDate: new Date().toISOString(),
-    version: '2.5.0',
+    version: '2.6.0',
     config: loadAppConfig(),
     students: loadStudents(),
     violations: loadViolations(),
@@ -1015,7 +1017,9 @@ export function exportFullDatabaseJSON(): FullDatabaseBackup {
     dailyActivities: loadDailyActivities(),
     studentDatabaseLogs: loadStudentDatabaseLogs(),
     userAccounts: loadUserAccountsSync(),
-    shiftHandoverReports: loadShiftHandoverReports()
+    shiftHandoverReports: loadShiftHandoverReports(),
+    reports: loadReports(),
+    assessmentResults: loadAssessmentResults()
   };
 }
 
@@ -1081,6 +1085,12 @@ export function importFullDatabaseJSON(jsonString: string): { success: boolean; 
     }
     if (Array.isArray(parsed.shiftHandoverReports)) {
       saveShiftHandoverReports(parsed.shiftHandoverReports);
+    }
+    if (parsed.reports && typeof parsed.reports === 'object' && !Array.isArray(parsed.reports)) {
+      saveReports(parsed.reports);
+    }
+    if (Array.isArray(parsed.assessmentResults)) {
+      saveAssessmentResults(parsed.assessmentResults);
     }
     if (parsed.config && typeof parsed.config === 'object') saveAppConfig(parsed.config);
 

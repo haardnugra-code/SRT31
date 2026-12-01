@@ -49,7 +49,7 @@ import {
   HelpCircle,
   ExternalLink
 } from 'lucide-react';
-import { Student, MedicalRecord, AppConfig } from '../types';
+import { Student, MedicalRecord, AppConfig, UserAccount } from '../types';
 import { clearStorageCache } from '../services/storage';
 import { ShadowDataAuditStats } from '../utils/dataSanitizer';
 
@@ -59,6 +59,7 @@ interface MedicalTabProps {
   onSaveRecord: (record: MedicalRecord) => void;
   onDeleteRecord: (id: string) => void;
   config: AppConfig;
+  currentUser?: UserAccount | null;
   onReconcileShadowData?: (purgeOrphans?: boolean) => Promise<ShadowDataAuditStats>;
   onShowToast?: (title: string, message: string, type?: 'success' | 'warning' | 'error') => void;
 }
@@ -122,6 +123,7 @@ export const MedicalTab: React.FC<MedicalTabProps> = ({
   onSaveRecord,
   onDeleteRecord,
   config,
+  currentUser = null,
   onReconcileShadowData,
   onShowToast
 }) => {
@@ -160,6 +162,8 @@ export const MedicalTab: React.FC<MedicalTabProps> = ({
     }
   }, []);
 
+  const defaultOfficerName = currentUser?.fullName || config.defaultCaretakerName || 'Tim Medis UKS';
+
   // Form State
   const initialFormData: Partial<MedicalRecord> = {
     studentId: '',
@@ -173,7 +177,7 @@ export const MedicalTab: React.FC<MedicalTabProps> = ({
     restDays: 1,
     isSickLeave: true,
     status: 'Dalam Perawatan',
-    officer: 'Tim Medis UKS',
+    officer: defaultOfficerName,
     temperature: '37.0°C',
     vitalSigns: '120/80 mmHg',
     height: undefined,
@@ -451,7 +455,7 @@ export const MedicalTab: React.FC<MedicalTabProps> = ({
       restDays: 1,
       isSickLeave: true,
       status: 'Dalam Perawatan',
-      officer: 'Tim Medis UKS / Petugas Kesehatan',
+      officer: defaultOfficerName,
       temperature: '37.0°C',
       vitalSigns: '120/80 mmHg',
       height: firstStudent?.height,

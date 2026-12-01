@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AlertTriangle, MessageSquare, ShieldAlert, Award } from 'lucide-react';
-import { Student, Violation, Counseling, CounselingStatus, AppConfig } from '../types';
+import { Student, Violation, Counseling, CounselingStatus, AppConfig, UserAccount } from '../types';
 import { ViolationsTab } from './ViolationsTab';
 import { CounselingTab } from './CounselingTab';
 
@@ -20,6 +20,7 @@ interface DisciplineAndCounselingTabProps {
   isViolationModalOpenExternal?: boolean;
   onCloseExternalModal?: () => void;
   currentUserName?: string;
+  currentUser?: UserAccount | null;
 }
 
 export const DisciplineAndCounselingTab: React.FC<DisciplineAndCounselingTabProps> = ({
@@ -37,7 +38,8 @@ export const DisciplineAndCounselingTab: React.FC<DisciplineAndCounselingTabProp
   onAskConfirm,
   isViolationModalOpenExternal = false,
   onCloseExternalModal,
-  currentUserName
+  currentUserName,
+  currentUser = null
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'violations' | 'counseling'>(initialSubTab);
 
@@ -115,7 +117,7 @@ export const DisciplineAndCounselingTab: React.FC<DisciplineAndCounselingTabProp
           onAskConfirm={onAskConfirm}
           isModalOpenExternal={isViolationModalOpenExternal}
           onCloseExternalModal={onCloseExternalModal}
-          currentUserName={currentUserName}
+          currentUserName={currentUser?.fullName || currentUserName}
           onSaveCounseling={onSaveCounseling}
           onOpenCounselingTab={() => setActiveSubTab('counseling')}
         />
@@ -124,6 +126,7 @@ export const DisciplineAndCounselingTab: React.FC<DisciplineAndCounselingTabProp
           students={students}
           counseling={counseling}
           config={config}
+          currentUser={currentUser}
           onSaveCounseling={onSaveCounseling}
           onDeleteCounseling={onDeleteCounseling}
           onUpdateStatus={onUpdateCounselingStatus}

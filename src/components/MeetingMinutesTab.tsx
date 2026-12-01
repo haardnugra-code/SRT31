@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { MeetingMinute, MeetingAttendee, MeetingStatus, AppConfig } from '../types';
+import { MeetingMinute, MeetingAttendee, MeetingStatus, AppConfig, UserAccount } from '../types';
 import { Plus, Edit2, Trash2, Download, Check, X, FileText, Calendar, Clock, MapPin, Users, DownloadCloud } from 'lucide-react';
 import { printMeetingMinutePDF, printMeetingAttendancePDF } from '../services/pdfGenerator';
 
@@ -7,12 +7,13 @@ interface Props {
   showToast: (title: string, message: string, type?: 'success' | 'warning' | 'error') => void;
   askConfirm: (title: string, message: string) => Promise<boolean>;
   config: AppConfig;
+  currentUser?: UserAccount | null;
   meetingMinutes: MeetingMinute[];
   onSaveMinute: (minute: MeetingMinute, isEdit: boolean) => void;
   onDeleteMinute: (id: string) => void;
 }
 
-export function MeetingMinutesTab({ showToast, askConfirm, config, meetingMinutes: minutes, onSaveMinute, onDeleteMinute }: Props) {
+export function MeetingMinutesTab({ showToast, askConfirm, config, currentUser = null, meetingMinutes: minutes, onSaveMinute, onDeleteMinute }: Props) {
   const [activeView, setActiveView] = useState<'list' | 'form' | 'detail'>('list');
   const [currentMinute, setCurrentMinute] = useState<MeetingMinute | null>(null);
 
@@ -23,7 +24,7 @@ export function MeetingMinutesTab({ showToast, askConfirm, config, meetingMinute
       date: new Date().toISOString().split('T')[0],
       time: '',
       location: '',
-      leader: '',
+      leader: currentUser?.fullName || config.defaultCaretakerName || '',
       attendees: [],
       decisions: '',
       status: 'draft',

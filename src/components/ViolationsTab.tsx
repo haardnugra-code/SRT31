@@ -85,7 +85,14 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
   const [explanation, setExplanation] = useState<string>('');
   const [sanction, setSanction] = useState<string>('');
   const [note, setNote] = useState<string>('');
-  const [reporter, setReporter] = useState<string>(currentUserName || 'Wali Asrama');
+  const defaultReporterName = currentUserName || config.defaultCaretakerName || config.waliAsrama || 'Wali Asuh';
+  const [reporter, setReporter] = useState<string>(defaultReporterName);
+
+  useEffect(() => {
+    if (!editingViolationId) {
+      setReporter(defaultReporterName);
+    }
+  }, [defaultReporterName, editingViolationId]);
   const [violationStatus, setViolationStatus] = useState<ViolationStatus>('Baru');
   const [photo, setPhoto] = useState<string>('');
   const [proofMode, setProofMode] = useState<'upload' | 'url'>('upload');
@@ -236,7 +243,7 @@ export const ViolationsTab: React.FC<ViolationsTabProps> = ({
     setViolationType(firstType);
     updateTypeDetails(firstType, 1);
     setNote('');
-    setReporter(currentUserName || 'Wali Asrama');
+    setReporter(defaultReporterName);
     setViolationStatus('Baru');
     setPhoto('');
     setUrlInput('');

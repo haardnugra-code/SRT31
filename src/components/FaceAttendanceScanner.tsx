@@ -41,6 +41,15 @@ import {
   removeCachedStudentDescriptor,
 } from '../services/faceRecognitionService';
 import { FaceRegistrationModal } from './FaceRegistrationModal';
+import {
+  openMobileCameraStream,
+  stopMediaStream,
+  formatCameraError,
+  drawRoundedRect,
+  isMobileDevice,
+  CameraDeviceOption,
+  CameraFacingMode,
+} from '../utils/mobileCamera';
 
 interface FaceAttendanceScannerProps {
   students: Student[];
@@ -91,12 +100,24 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const activeDeviceIdRef = useRef<string>('');
+  const cameraAbortRef = useRef<AbortController | null>(null);
+
+  // Viewport responsive tracking
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
 
   // Camera Settings
   const [isCameraActive, setIsCameraActive] = useState(false);
-  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
-  const [availableCameras, setAvailableCameras] = useState<MediaDeviceInfo[]>([]);
+  const [isStartingCamera, setIsStartingCamera] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [facingMode, setFacingMode] = useState<CameraFacingMode>('user');
+  const [isMirrored, setIsMirrored] = useState(true);
+  const [availableCameras, setAvailableCameras] = useState<CameraDeviceOption[]>([]);
   const [selectedCameraId, setSelectedCameraId] = useState<string>('');
+  const [cameraRetryNonce, setCameraRetryNonce] = useState(0);
 
   // AI & Detection State
   const [isModelLoading, setIsModelLoading] = useState(true);
@@ -212,24 +233,14 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
     };
   }, []);
 
-  // Enumerate video input devices
+  // Track viewport width changes (portrait/landscape rotation & desktop resize)
   useEffect(() => {
-    let mounted = true;
-    navigator.mediaDevices?.enumerateDevices()
-      .then((devices) => {
-        if (!mounted) return;
-        const cams = devices.filter((d) => d.kind === 'videoinput');
-        setAvailableCameras(cams);
-        if (cams.length > 0 && !selectedCameraId) {
-          setSelectedCameraId(cams[0].deviceId);
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      mounted = false;
+    const handleResize = () => {
+      setIsDesktopViewport(window.innerWidth >= 1024);
     };
-  }, [selectedCameraId]);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   // Count enrolled students and pre-load/cache descriptors
   useEffect(() => {
@@ -293,60 +304,145 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
     };
   }, [modelsReady, students]);
 
-  // Stop camera stream
+  // Stop camera stream cleanly
   const stopCamera = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
+    if (cameraAbortRef.current) {
+      cameraAbortRef.current.abort();
+      cameraAbortRef.current = null;
     }
+    stopMediaStream(streamRef.current, videoRef.current);
+    streamRef.current = null;
     setIsCameraActive(false);
+    setIsStartingCamera(false);
+    setAutoplayBlocked(false);
+
+    if (canvasRef.current) {
+      const ctx = canvasRef.current.getContext('2d');
+      ctx?.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+    }
   }, []);
 
-  // Start camera stream
-  const startCamera = useCallback(async () => {
-    stopCamera();
-    try {
-      const constraints: MediaStreamConstraints = {
-        video: selectedCameraId
-          ? { deviceId: { exact: selectedCameraId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-          : { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
-      };
-
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      streamRef.current = stream;
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-        setIsCameraActive(true);
-      }
-    } catch (err: any) {
-      console.error('Camera start error:', err);
-      onShowToast?.('Gagal Mengakses Kamera', err?.message || 'Pastikan izin kamera diaktifkan di browser.', 'error');
-      setIsCameraActive(false);
-    }
-  }, [facingMode, selectedCameraId, stopCamera, onShowToast]);
-
-  // Flip camera mode
-  const handleFlipFacingMode = () => {
-    const next = facingMode === 'user' ? 'environment' : 'user';
-    setFacingMode(next);
-    setSelectedCameraId('');
-  };
-
-  // Auto-start camera when models ready and on mobile 'scanner' view
+  // Ensure camera is always released when component unmounts
   useEffect(() => {
-    const shouldRunCamera = modelsReady && isScanningActive && (mobileActiveTab === 'scanner' || window.innerWidth >= 1024);
-    if (shouldRunCamera && !isCameraActive) {
-      startCamera();
-    } else if (!shouldRunCamera && isCameraActive) {
-      stopCamera();
-    }
     return () => {
       stopCamera();
     };
-  }, [modelsReady, isScanningActive, mobileActiveTab, isCameraActive, startCamera, stopCamera]);
+  }, [stopCamera]);
+
+  // Retry / restart camera helper
+  const handleRetryCamera = useCallback(() => {
+    setCameraError(null);
+    setCameraRetryNonce((n) => n + 1);
+  }, []);
+
+  // Flip camera mode (Front <-> Rear)
+  const handleFlipFacingMode = useCallback(() => {
+    const next: CameraFacingMode = facingMode === 'user' ? 'environment' : 'user';
+    setSelectedCameraId('');
+    setFacingMode(next);
+  }, [facingMode]);
+
+  // Manual play tap for iOS Safari / mobile WebView autoplay restrictions
+  const handleManualPlay = useCallback(async () => {
+    if (videoRef.current) {
+      try {
+        await videoRef.current.play();
+        setAutoplayBlocked(false);
+        return;
+      } catch {
+        // Fall through to full restart
+      }
+    }
+    setCameraRetryNonce((n) => n + 1);
+  }, []);
+
+  // Manage camera lifecycle cleanly (pauses when FaceRegistrationModal is open so Android Camera2 doesn't conflict)
+  useEffect(() => {
+    const isScannerVisible = mobileActiveTab === 'scanner' || isDesktopViewport;
+    const shouldRunCamera =
+      modelsReady && !modelError && isScanningActive && isScannerVisible && !isRegistrationOpen;
+
+    if (!shouldRunCamera) {
+      stopCamera();
+      return;
+    }
+
+    const controller = new AbortController();
+    cameraAbortRef.current = controller;
+    setIsStartingCamera(true);
+    setCameraError(null);
+    setAutoplayBlocked(false);
+
+    let cancelled = false;
+
+    openMobileCameraStream({
+      facingMode,
+      deviceId: selectedCameraId || undefined,
+      previousDeviceId: activeDeviceIdRef.current || undefined,
+      existingStream: streamRef.current,
+      videoElement: videoRef.current,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (cancelled || controller.signal.aborted) {
+          stopMediaStream(res.stream);
+          return;
+        }
+        streamRef.current = res.stream;
+        activeDeviceIdRef.current = res.activeDeviceId;
+        setAvailableCameras(res.cameras);
+        setIsMirrored(res.isMirrored);
+        setAutoplayBlocked(res.autoplayBlocked);
+        setIsCameraActive(true);
+        setIsStartingCamera(false);
+        setCameraError(null);
+      })
+      .catch((err) => {
+        if (cancelled || controller.signal.aborted) return;
+        console.error('Camera start error:', err);
+        const msg = formatCameraError(err);
+        setCameraError(msg);
+        setIsCameraActive(false);
+        setIsStartingCamera(false);
+        onShowToast?.('Gagal Mengakses Kamera', msg, 'error');
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    modelsReady,
+    modelError,
+    isScanningActive,
+    mobileActiveTab,
+    isDesktopViewport,
+    isRegistrationOpen,
+    facingMode,
+    selectedCameraId,
+    cameraRetryNonce,
+    stopCamera,
+    onShowToast,
+  ]);
+
+  // Recover automatically when returning to mobile browser tab after backgrounding
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const isScannerVisible = mobileActiveTab === 'scanner' || isDesktopViewport;
+      if (!modelsReady || !isScanningActive || !isScannerVisible || isRegistrationOpen) return;
+
+      const track = streamRef.current?.getVideoTracks()[0];
+      if (!track || track.readyState === 'ended') {
+        setCameraRetryNonce((n) => n + 1);
+      } else if (videoRef.current && videoRef.current.paused) {
+        videoRef.current.play().catch(() => setAutoplayBlocked(true));
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [modelsReady, isScanningActive, mobileActiveTab, isDesktopViewport, isRegistrationOpen]);
 
   // Compute session attendance map for quick status lookup
   const sessionAttendanceMap = useMemo(() => {
@@ -361,33 +457,41 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
 
   // Recognition and Rendering Loop
   useEffect(() => {
-    if (!modelsReady || !isCameraActive || !isScanningActive) return;
+    if (!modelsReady || !isCameraActive || !isScanningActive || isRegistrationOpen) return;
 
-    let animId: number;
+    let animId = 0;
+    let isCancelled = false;
     let isProcessingFrame = false;
+    let lastProcessedAt = 0;
 
+    const mobile = isMobileDevice();
+    const minIntervalMs = mobile ? 180 : 100;
+    const detectorInputSize = mobile ? 224 : 320;
     const faceMatcher = buildFaceMatcher(students, detectionConfidenceThreshold);
 
     const processFrame = async () => {
-      if (!videoRef.current || !canvasRef.current || videoRef.current.paused || videoRef.current.ended) {
-        animId = requestAnimationFrame(processFrame);
-        return;
-      }
-
-      if (isProcessingFrame) {
-        animId = requestAnimationFrame(processFrame);
-        return;
-      }
+      if (isCancelled) return;
 
       const video = videoRef.current;
       const canvas = canvasRef.current;
+      const nowTick = performance.now();
 
-      if (video.videoWidth === 0 || video.videoHeight === 0) {
+      if (
+        !video ||
+        !canvas ||
+        video.paused ||
+        video.ended ||
+        video.readyState < 2 ||
+        video.videoWidth === 0 ||
+        video.videoHeight === 0 ||
+        isProcessingFrame ||
+        nowTick - lastProcessedAt < minIntervalMs
+      ) {
         animId = requestAnimationFrame(processFrame);
         return;
       }
 
-      // Synchronize canvas size
+      // Synchronize canvas intrinsic resolution with live video feed
       if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
@@ -400,14 +504,17 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
       }
 
       isProcessingFrame = true;
+      lastProcessedAt = nowTick;
 
       try {
-        const detections = await detectAllFacesInFrame(video);
+        const detections = await detectAllFacesInFrame(video, detectorInputSize);
+        if (isCancelled) return;
 
         // Clear canvas
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
         const now = Date.now();
+        const fontSize = Math.max(13, Math.round(canvas.width * 0.022));
 
         for (const d of detections) {
           const box = d.detection.box;
@@ -424,8 +531,8 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
             }
           }
 
-          // Visual Coordinates
-          const x = box.x;
+          // Mirror only the horizontal coordinate when using front camera so text stays readable left-to-right
+          const x = isMirrored ? canvas.width - box.x - box.width : box.x;
           const y = box.y;
           const w = box.width;
           const h = box.height;
@@ -437,7 +544,7 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
           const cornerLength = Math.min(w, h) * 0.22;
 
           ctx.save();
-          ctx.lineWidth = 3.5;
+          ctx.lineWidth = Math.max(3, Math.round(canvas.width * 0.005));
           ctx.strokeStyle = primaryColor;
           ctx.fillStyle = primaryColor;
 
@@ -465,26 +572,27 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
           ctx.fillStyle = isRecognized ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.08)';
           ctx.fillRect(x, y, w, h);
 
-          // HUD Label Box
+          // HUD Label Box (kept inside canvas bounds on narrow mobile viewports)
           const labelText = isRecognized
             ? `${studentMatch?.name} (${confidencePercent}%)`
             : 'Mencocokkan Wajah...';
 
-          ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+          ctx.font = `bold ${fontSize}px system-ui, -apple-system, sans-serif`;
           const textWidth = ctx.measureText(labelText).width;
-          const labelPadding = 8;
-          const labelHeight = 24;
-          const labelY = Math.max(0, y - labelHeight - 6);
+          const labelPadding = 10;
+          const labelHeight = fontSize + 12;
+          const pillWidth = textWidth + labelPadding * 2;
+          const labelX = Math.max(4, Math.min(canvas.width - pillWidth - 4, x));
+          const labelY = Math.max(4, y - labelHeight - 6);
 
-          // Label Background Pill
+          // Label Background Pill (cross-browser rounded rect)
           ctx.fillStyle = primaryColor;
-          ctx.beginPath();
-          ctx.roundRect(x, labelY, textWidth + labelPadding * 2, labelHeight, 6);
+          drawRoundedRect(ctx, labelX, labelY, pillWidth, labelHeight, 6);
           ctx.fill();
 
           // Label Text
           ctx.fillStyle = '#ffffff';
-          ctx.fillText(labelText, x + labelPadding, labelY + 17);
+          ctx.fillText(labelText, labelX + labelPadding, labelY + fontSize + 4);
 
           ctx.restore();
 
@@ -523,6 +631,10 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
                   snapCanvas.height = 160;
                   const sCtx = snapCanvas.getContext('2d');
                   if (sCtx) {
+                    if (isMirrored) {
+                      sCtx.translate(160, 0);
+                      sCtx.scale(-1, 1);
+                    }
                     sCtx.drawImage(video, 0, 0, 160, 160);
                     snapshotUrl = snapCanvas.toDataURL('image/jpeg', 0.6);
                   }
@@ -551,19 +663,24 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
         console.error('Frame detection error:', err);
       } finally {
         isProcessingFrame = false;
-        animId = requestAnimationFrame(processFrame);
+        if (!isCancelled) {
+          animId = requestAnimationFrame(processFrame);
+        }
       }
     };
 
     animId = requestAnimationFrame(processFrame);
 
     return () => {
+      isCancelled = true;
       cancelAnimationFrame(animId);
     };
   }, [
     modelsReady,
     isCameraActive,
     isScanningActive,
+    isRegistrationOpen,
+    isMirrored,
     students,
     detectionConfidenceThreshold,
     sessionAttendanceMap,
@@ -852,19 +969,19 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
             {/* Camera Select */}
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Pilih Kamera Aktif
+                Pilih Kamera / Lensa Aktif
               </label>
               <select
                 value={selectedCameraId}
-                onChange={(e) => {
-                  setSelectedCameraId(e.target.value);
-                  setTimeout(() => startCamera(), 100);
-                }}
+                onChange={(e) => setSelectedCameraId(e.target.value)}
                 className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-medium text-white focus:outline-none focus:ring-2 focus:ring-red-500/40"
               >
+                <option value="">
+                  Otomatis ({facingMode === 'user' ? 'Kamera Depan' : 'Kamera Belakang'})
+                </option>
                 {availableCameras.map((cam, idx) => (
                   <option key={cam.deviceId || idx} value={cam.deviceId}>
-                    {cam.label || `Kamera ${idx + 1}`}
+                    {cam.label}
                   </option>
                 ))}
               </select>
@@ -908,7 +1025,7 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
               </button>
               <button
                 type="button"
-                onClick={startCamera}
+                onClick={handleRetryCamera}
                 className="p-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white transition active:scale-95"
                 title="Restart Kamera"
               >
@@ -950,23 +1067,94 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
                 {/* Live Video Feed */}
                 <video
                   ref={videoRef}
+                  autoPlay
                   playsInline
                   muted
                   className={`w-full h-full object-cover transition-opacity duration-300 ${
-                    facingMode === 'user' ? 'transform scale-x-[-1]' : ''
+                    isMirrored ? 'transform scale-x-[-1]' : ''
                   }`}
                 />
 
-                {/* Face Tracker Overlay Canvas */}
+                {/* Face Tracker Overlay Canvas (matches video object-cover, un-flipped so text stays readable) */}
                 <canvas
                   ref={canvasRef}
-                  className={`absolute inset-0 w-full h-full pointer-events-none ${
-                    facingMode === 'user' ? 'transform scale-x-[-1]' : ''
-                  }`}
+                  className="absolute inset-0 w-full h-full object-cover pointer-events-none"
                 />
 
+                {/* Camera Starting / Autoplay Blocked / Error / Paused Overlay */}
+                {(!isScanningActive || isStartingCamera || autoplayBlocked || cameraError) && (
+                  <div className="absolute inset-0 z-20 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center space-y-3">
+                    {!isScanningActive ? (
+                      <>
+                        <div className="w-12 h-12 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300">
+                          <Camera className="w-6 h-6" />
+                        </div>
+                        <h4 className="text-white font-extrabold text-sm">Pemindaian Dijeda</h4>
+                        <button
+                          type="button"
+                          onClick={() => setIsScanningActive(true)}
+                          className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 transition active:scale-95"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-white" />
+                          Aktifkan Scanner
+                        </button>
+                      </>
+                    ) : isStartingCamera ? (
+                      <>
+                        <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                        <h4 className="text-white font-extrabold text-sm">Menghubungkan Kamera HP...</h4>
+                        <p className="text-xs text-slate-400 max-w-xs">
+                          Menyesuaikan lensa {facingMode === 'user' ? 'Depan' : 'Belakang'} perangkat Anda.
+                        </p>
+                      </>
+                    ) : autoplayBlocked ? (
+                      <>
+                        <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+                          <Camera className="w-6 h-6" />
+                        </div>
+                        <h4 className="text-white font-extrabold text-sm">Ketuk untuk Memulai Kamera</h4>
+                        <p className="text-xs text-slate-300 max-w-xs">
+                          Browser HP memerlukan satu sentuhan untuk menampilkan pratinjau kamera langsung.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleManualPlay}
+                          className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-lg transition active:scale-95"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-white" />
+                          Mulai Kamera Sekarang
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <AlertCircle className="w-10 h-10 text-red-400" />
+                        <h4 className="text-white font-extrabold text-sm">Kamera Belum Aktif</h4>
+                        <p className="text-xs text-slate-300 max-w-xs leading-relaxed">{cameraError}</p>
+                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={handleRetryCamera}
+                            className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center gap-1.5 transition active:scale-95"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            Coba Lagi
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleFlipFacingMode}
+                            className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition active:scale-95"
+                          >
+                            <SwitchCamera className="w-3.5 h-3.5" />
+                            Ganti Kamera
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
                 {/* Scanning Laser Line Effect */}
-                {isScanningActive && (
+                {isScanningActive && isCameraActive && (
                   <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-red-500 to-transparent shadow-[0_0_15px_#ef4444] animate-pulse pointer-events-none opacity-60" />
                 )}
 
@@ -990,10 +1178,11 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
                     <button
                       type="button"
                       onClick={handleFlipFacingMode}
-                      className="p-2 rounded-full bg-black/60 hover:bg-black/80 text-white backdrop-blur-md transition active:scale-95 shadow"
+                      className="px-2.5 py-1.5 rounded-full bg-black/65 hover:bg-black/85 text-white backdrop-blur-md transition active:scale-95 shadow flex items-center gap-1.5 text-[11px] font-bold border border-white/10"
                       title="Ganti Kamera Depan / Belakang"
                     >
-                      <SwitchCamera className="w-4 h-4" />
+                      <SwitchCamera className="w-3.5 h-3.5" />
+                      <span>{facingMode === 'user' ? 'Depan' : 'Belakang'}</span>
                     </button>
 
                     <button
@@ -1021,12 +1210,78 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
                 {/* Guidance Bottom Pill */}
                 <div className="absolute bottom-3 inset-x-3 sm:bottom-4 sm:inset-x-4 text-center pointer-events-none z-10">
                   <p className="bg-slate-900/85 backdrop-blur-md text-slate-200 border border-white/10 text-[11px] sm:text-xs font-semibold py-1.5 px-3 rounded-full inline-block shadow max-w-[95%] truncate">
-                    💡 Posisikan wajah menghadap kamera • Sistem otomatis merekam kehadiran
+                    Posisikan wajah menghadap kamera • Sistem otomatis merekam kehadiran
                   </p>
                 </div>
               </>
             )}
           </div>
+
+          {/* Quick Universal Mobile Camera Control Bar (Front/Rear + Multi-Lens Picker) */}
+          {!isModelLoading && !modelError && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-2.5 sm:p-3 shadow-sm flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCameraId('');
+                    setFacingMode('user');
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition active:scale-95 flex items-center gap-1.5 ${
+                    !selectedCameraId && facingMode === 'user'
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  Depan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCameraId('');
+                    setFacingMode('environment');
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition active:scale-95 flex items-center gap-1.5 ${
+                    !selectedCameraId && facingMode === 'environment'
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  <SwitchCamera className="w-3.5 h-3.5" />
+                  Belakang
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-1 min-w-[160px] justify-end">
+                {availableCameras.length > 1 && (
+                  <select
+                    value={selectedCameraId}
+                    onChange={(e) => setSelectedCameraId(e.target.value)}
+                    className="flex-1 max-w-[240px] bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900/10 truncate"
+                    aria-label="Pilih Lensa Kamera HP"
+                  >
+                    <option value="">
+                      Pilih Lensa ({availableCameras.length} terdeteksi)
+                    </option>
+                    {availableCameras.map((cam, idx) => (
+                      <option key={cam.deviceId || idx} value={cam.deviceId}>
+                        {cam.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={handleRetryCamera}
+                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition active:scale-95 shrink-0"
+                  title="Muat Ulang Kamera"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isStartingCamera ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Flash Alert Banner when student is recognized */}
           {lastRecognizedAlert && (
@@ -1501,7 +1756,6 @@ export const FaceAttendanceScanner: React.FC<FaceAttendanceScannerProps> = ({
             onSaveStudentFace(studentId, photoDataUrl, descriptor);
             setIsRegistrationOpen(false);
             setRegistrationModalStudent(null);
-            setTimeout(() => startCamera(), 200);
           }}
           onDeleteFace={(studentId) => {
             if (onDeleteStudentFace) {

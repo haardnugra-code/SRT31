@@ -72,13 +72,27 @@ export interface DetectedFaceResult {
  * Extract face descriptor from an image element, video, or canvas
  */
 export async function extractSingleFaceDescriptor(
-  input: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement
+  input: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
+  inputSize = 416
 ): Promise<DetectedFaceResult | null> {
   const isLoaded = await loadFaceRecognitionModels();
   if (!isLoaded) return null;
 
+  if (
+    input instanceof HTMLVideoElement &&
+    (input.readyState < 2 || input.videoWidth === 0 || input.videoHeight === 0)
+  ) {
+    return null;
+  }
+  if (
+    input instanceof HTMLImageElement &&
+    (!input.complete || input.naturalWidth === 0 || input.naturalHeight === 0)
+  ) {
+    return null;
+  }
+
   try {
-    const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 });
+    const options = new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold: 0.45 });
     const detection = await faceapi
       .detectSingleFace(input, options)
       .withFaceLandmarks(true)
@@ -109,13 +123,18 @@ export async function extractSingleFaceDescriptor(
  * Detect all faces in video frame with descriptors
  */
 export async function detectAllFacesInFrame(
-  video: HTMLVideoElement
+  video: HTMLVideoElement,
+  inputSize = 320
 ): Promise<DetectedFaceResult[]> {
   const isLoaded = await loadFaceRecognitionModels();
   if (!isLoaded) return [];
 
+  if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+    return [];
+  }
+
   try {
-    const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 });
+    const options = new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold: 0.42 });
     const detections = await faceapi
       .detectAllFaces(video, options)
       .withFaceLandmarks(true)
@@ -181,7 +200,7 @@ export function buildFaceMatcher(
       descriptorCache.set(sId, desc);
     }
 
-    if (desc && student.faceDescriptor && student.faceDescriptor.length === 128) {
+    if (desc && desc.length === 128) {
       labeledDescriptors.push(new faceapi.LabeledFaceDescriptors(sId, [desc]));
     }
   }

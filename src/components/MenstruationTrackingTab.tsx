@@ -3,7 +3,8 @@ import {
   Student,
   MenstruationRecord,
   MenstruationStatus,
-  AppConfig
+  AppConfig,
+  UserAccount
 } from '../types';
 import {
   Calendar,
@@ -43,6 +44,7 @@ interface MenstruationTrackingTabProps {
   records: MenstruationRecord[];
   config: AppConfig;
   userRole?: 'admin' | 'guru';
+  currentUser?: UserAccount | null;
   onSaveRecord: (record: MenstruationRecord, isEdit: boolean) => void;
   onDeleteRecord: (id: string) => void;
   onShowToast: (title: string, message: string, type?: 'success' | 'warning' | 'error') => void;
@@ -66,11 +68,18 @@ export const MenstruationTrackingTab: React.FC<MenstruationTrackingTabProps> = (
   records,
   config,
   userRole = 'admin',
+  currentUser = null,
   onSaveRecord,
   onDeleteRecord,
   onShowToast,
   onAskConfirm
 }) => {
+  const defaultOfficerName =
+    currentUser?.fullName ||
+    config.defaultCaretakerName ||
+    config.waliAsuhList?.[0]?.split('|')[0]?.trim() ||
+    config.waliAsrama ||
+    'Wali Asuh';
   // Filter & Search State
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -127,10 +136,10 @@ export const MenstruationTrackingTab: React.FC<MenstruationTrackingTabProps> = (
     sanitaryPadsProvided: 2,
     purificationDate: '',
     purificationTime: '06:00',
-    purificationVerifiedBy: config.waliAsuhList?.[0]?.split('|')[0] || 'ULPA JAYANTI',
+    purificationVerifiedBy: defaultOfficerName,
     readyForWorshipDate: '',
     notes: '',
-    recordedBy: config.waliAsuhList?.[0]?.split('|')[0] || 'ULPA JAYANTI'
+    recordedBy: defaultOfficerName
   });
 
   // Stop bleeding form state
@@ -153,16 +162,14 @@ export const MenstruationTrackingTab: React.FC<MenstruationTrackingTabProps> = (
   }>({
     purificationDate: new Date().toISOString().split('T')[0],
     purificationTime: '17:00',
-    verifiedBy: config.waliAsuhList?.[0]?.split('|')[0] || 'ULPA JAYANTI',
+    verifiedBy: defaultOfficerName,
     notes: 'Telah selesai melaksanakan mandi wajib thaharah. Sudah suci dan siap kembali sholat 5 waktu serta mengaji.'
   });
 
   // Print modal state
   const [printFilterStatus, setPrintFilterStatus] = useState<string>('all');
   const [printFilterDorm, setPrintFilterDorm] = useState<string>('all');
-  const [printPembina, setPrintPembina] = useState<string>(
-    config.waliAsuhList?.[0]?.split('|')[0] || 'ULPA JAYANTI'
-  );
+  const [printPembina, setPrintPembina] = useState<string>(defaultOfficerName);
 
   // For the selection dropdown, we will allow all students to be selected
   // without filtering them out based on gender.
@@ -279,10 +286,10 @@ export const MenstruationTrackingTab: React.FC<MenstruationTrackingTabProps> = (
       sanitaryPadsProvided: 2,
       purificationDate: '',
       purificationTime: '06:00',
-      purificationVerifiedBy: config.waliAsuhList?.[0]?.split('|')[0] || 'ULPA JAYANTI',
+      purificationVerifiedBy: defaultOfficerName,
       readyForWorshipDate: '',
       notes: 'Mulai haid hari pertama. Izin libur sholat berjamaah & puasa.',
-      recordedBy: config.waliAsuhList?.[0]?.split('|')[0] || 'ULPA JAYANTI'
+      recordedBy: defaultOfficerName
     });
     setIsCreateModalOpen(true);
   };
@@ -401,7 +408,7 @@ export const MenstruationTrackingTab: React.FC<MenstruationTrackingTabProps> = (
     setPurificationData({
       purificationDate: curDate,
       purificationTime: curTime,
-      verifiedBy: config.waliAsuhList?.[0]?.split('|')[0] || 'ULPA JAYANTI',
+      verifiedBy: defaultOfficerName,
       notes: 'Telah melaksanakan mandi wajib thaharah dengan sempurna. Telah suci dan siap aktif kembali sholat fardhu berjamaah serta tilawah Al-Qur\'an.'
     });
     setIsPurificationModalOpen(true);

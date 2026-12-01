@@ -25,7 +25,8 @@ import {
   Lock,
   ShieldCheck
 } from 'lucide-react';
-import { ConnectingJournal, Student, AppConfig } from '../types';
+import { ConnectingJournal, Student, AppConfig, UserAccount } from '../types';
+import { formatUserNip } from '../services/userAccounts';
 import { formatDateIndonesian, formatDateShort } from '../utils/dateFormatter';
 import {
   generateConnectingJournalPDF,
@@ -44,6 +45,7 @@ interface ConnectingJournalTabProps {
   students: Student[];
   config: AppConfig;
   userRole?: 'admin' | 'guru';
+  currentUser?: UserAccount | null;
   onSaveJournal: (journal: ConnectingJournal, isEdit: boolean) => void;
   onDeleteJournal: (id: string) => void;
   onRespondJournal: (id: string, responseNotes: string, caretakerName: string, caretakerNip?: string) => void;
@@ -56,6 +58,7 @@ export const ConnectingJournalTab: React.FC<ConnectingJournalTabProps> = ({
   students,
   config,
   userRole = 'admin',
+  currentUser = null,
   onSaveJournal,
   onDeleteJournal,
   onRespondJournal,
@@ -87,6 +90,18 @@ export const ConnectingJournalTab: React.FC<ConnectingJournalTabProps> = ({
   const [respondingJournal, setRespondingJournal] = useState<ConnectingJournal | null>(null);
 
 
+  const defaultCaretakerName =
+    currentUser?.fullName ||
+    config.defaultCaretakerName ||
+    config.waliAsuhList[0]?.split('|')[0]?.trim() ||
+    config.waliAsrama ||
+    'Wali Asuh';
+  const defaultCaretakerNip =
+    formatUserNip(currentUser?.nip) ||
+    formatUserNip(config.defaultCaretakerNip) ||
+    config.waliAsramaNip ||
+    '';
+
   // Form State for Create / Edit
   const [formData, setFormData] = useState<{
     id?: string;
@@ -105,8 +120,8 @@ export const ConnectingJournalTab: React.FC<ConnectingJournalTabProps> = ({
     date: new Date().toISOString().split('T')[0],
     targetClass: 'Klasikal (SD)',
     subject: 'Pend. Agama Islam',
-    teacherName: 'ARI FITRIYANI, S.PD., GR.',
-    teacherNip: '-',
+    teacherName: currentUser?.role === 'guru' ? currentUser.fullName : 'ARI FITRIYANI, S.PD., GR.',
+    teacherNip: currentUser?.role === 'guru' ? formatUserNip(currentUser.nip) || '-' : '-',
     learningAchievement: '',
     taskOrder: '',
     deadline: new Date().toISOString().split('T')[0],
@@ -120,8 +135,8 @@ export const ConnectingJournalTab: React.FC<ConnectingJournalTabProps> = ({
     responseDate: string;
     followUp: string;
   }>({
-    caretakerName: config.waliAsuhList[0] || 'M ARDIAN NUGRAHA',
-    caretakerNip: config.waliAsramaNip || '',
+    caretakerName: defaultCaretakerName,
+    caretakerNip: defaultCaretakerNip,
     responseDate: new Date().toISOString().split('T')[0],
     followUp: ''
   });
@@ -216,8 +231,8 @@ export const ConnectingJournalTab: React.FC<ConnectingJournalTabProps> = ({
       date: new Date().toISOString().split('T')[0],
       targetClass: 'Klasikal (SD)',
       subject: 'Pend. Agama Islam',
-      teacherName: availableTeachers[0] || 'ARI FITRIYANI, S.PD., GR.',
-      teacherNip: '-',
+      teacherName: currentUser?.fullName || availableTeachers[0] || 'ARI FITRIYANI, S.PD., GR.',
+      teacherNip: formatUserNip(currentUser?.nip) || '-',
       learningAchievement: '',
       taskOrder: '',
       deadline: new Date().toISOString().split('T')[0],
@@ -294,8 +309,8 @@ export const ConnectingJournalTab: React.FC<ConnectingJournalTabProps> = ({
     }
     setRespondingJournal(journal);
     setResponseData({
-      caretakerName: journal.caretakerName || config.waliAsuhList[0] || 'M ARDIAN NUGRAHA',
-      caretakerNip: journal.caretakerNip || config.waliAsramaNip || '',
+      caretakerName: journal.caretakerName || defaultCaretakerName,
+      caretakerNip: journal.caretakerNip || defaultCaretakerNip,
       responseDate: journal.responseDate || new Date().toISOString().split('T')[0],
       followUp: journal.followUp || ''
     });

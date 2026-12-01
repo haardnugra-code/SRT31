@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Sparkles,
   BedDouble,
@@ -32,8 +32,10 @@ import {
   DormInspectionItemScore,
   DormInspectionCategoryKey,
   DormGrade,
-  DormActionRequired
+  DormActionRequired,
+  UserAccount
 } from '../types';
+import { formatUserNip } from '../services/userAccounts';
 import {
   DEFAULT_SOP_CRITERIA,
   calculateDormScore,
@@ -51,6 +53,7 @@ interface DormInspectionTabProps {
   onShowToast: (title: string, message: string, type?: 'success' | 'warning' | 'error' | 'info') => void;
   onAskConfirm: (title: string, message: string) => Promise<boolean>;
   userRole?: 'admin' | 'guru';
+  currentUser?: UserAccount | null;
 }
 
 export const DormInspectionTab: React.FC<DormInspectionTabProps> = ({
@@ -61,14 +64,36 @@ export const DormInspectionTab: React.FC<DormInspectionTabProps> = ({
   onDeleteInspection,
   onShowToast,
   onAskConfirm,
-  userRole = 'admin'
+  userRole = 'admin',
+  currentUser = null
 }) => {
   // Navigation inside tab: 'form' | 'history'
   const [activeView, setActiveView] = useState<'form' | 'history'>('form');
 
+  const resolvedDefaultDorm = useMemo(() => {
+    const userDorm = currentUser?.assignedDorm;
+    if (userDorm && userDorm !== 'Semua Asrama' && config.dormList.includes(userDorm)) {
+      return userDorm;
+    }
+    return config.dormList[0] || 'Asrama Dewantara';
+  }, [currentUser?.assignedDorm, config.dormList]);
+
+  const resolvedInspectorName =
+    currentUser?.fullName ||
+    config.defaultCaretakerName ||
+    (config.waliAsuhList && config.waliAsuhList.length > 0
+      ? config.waliAsuhList[0].split('|')[0].trim()
+      : 'Wali Asuh Pendamping');
+  const resolvedInspectorNip =
+    formatUserNip(currentUser?.nip) ||
+    formatUserNip(config.defaultCaretakerNip) ||
+    (config.waliAsuhList && config.waliAsuhList.length > 0
+      ? (config.waliAsuhList[0].split('|')[1] || '').trim()
+      : '');
+
   // Form State
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [selectedDorm, setSelectedDorm] = useState<string>(config.dormList[0] || 'Asrama Dewantara');
+  const [selectedDorm, setSelectedDorm] = useState<string>(resolvedDefaultDorm);
   const [roomNumber, setRoomNumber] = useState<string>('Kamar 01');
   const [inspectionDate, setInspectionDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
   const [inspectionTime, setInspectionTime] = useState<string>(() => {
@@ -79,20 +104,17 @@ export const DormInspectionTab: React.FC<DormInspectionTabProps> = ({
     'Inspeksi Rutin Pagi' | 'Sidak Kerapian & Kebersihan' | 'Inspeksi Mingguan (Ro\'an Asrama)' | 'Evaluasi Bulanan Kamar'
   >('Inspeksi Rutin Pagi');
 
-  // Inspector
-  const [inspectorName, setInspectorName] = useState<string>(() => {
-    if (config.waliAsuhList && config.waliAsuhList.length > 0) {
-      return config.waliAsuhList[0].split('|')[0].trim();
+  // Inspector (otomatis mengikuti akun login)
+  const [inspectorName, setInspectorName] = useState<string>(resolvedInspectorName);
+  const [inspectorNip, setInspectorNip] = useState<string>(resolvedInspectorNip);
+
+  useEffect(() => {
+    if (!editingId) {
+      setInspectorName(resolvedInspectorName);
+      setInspectorNip(resolvedInspectorNip);
+      setSelectedDorm(resolvedDefaultDorm);
     }
-    return 'Wali Asuh Pendamping';
-  });
-  const [inspectorNip, setInspectorNip] = useState<string>(() => {
-    if (config.waliAsuhList && config.waliAsuhList.length > 0) {
-      const parts = config.waliAsuhList[0].split('|');
-      return parts.length > 1 ? parts[1].trim() : '';
-    }
-    return '';
-  });
+  }, [resolvedInspectorName, resolvedInspectorNip, resolvedDefaultDorm, editingId]);
 
   // Room Leader / Inmates
   const [roomLeaderName, setRoomLeaderName] = useState<string>('');
@@ -250,7 +272,7 @@ export const DormInspectionTab: React.FC<DormInspectionTabProps> = ({
       roomNumber: roomNumber.trim(),
       inspectionType,
       inspectorName: inspectorName.trim(),
-      inspectorRole: 'Wali Asuh Pendamping',
+      inspectorRole: currentUser?.jobTitle || config.defaultCaretakerTitle || 'Wali Asuh Pendamping',
       inspectorNip: inspectorNip.trim(),
       roomLeaderName: roomLeaderName.trim(),
       studentNamesInRoom: studentNamesInRoom.trim(),

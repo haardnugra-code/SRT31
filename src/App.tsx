@@ -113,10 +113,13 @@ import { LetterGeneratorTab } from './components/LetterGeneratorTab';
 import { KemensosLoggingTab } from './components/KemensosLoggingTab';
 import { UserAccountsTab } from './components/UserAccountsTab';
 import {
+  formatUserNip,
+  isSuperAdminUser,
   loadUserAccountsSync,
   saveUserAccountsJSONDatabase
 } from './services/userAccounts';
 import { GoogleDriveSyncModal } from './components/GoogleDriveSyncModal';
+import { AppTutorialVideoModal } from './components/AppTutorialVideoModal';
 import {
   getDriveAccessToken,
   saveFullDatabaseToGoogleDrive
@@ -155,6 +158,7 @@ export default function App() {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [isCollapsedDesktop, setIsCollapsedDesktop] = useState<boolean>(true);
   const [isDriveModalOpen, setIsDriveModalOpen] = useState<boolean>(false);
+  const [isTutorialVideoOpen, setIsTutorialVideoOpen] = useState<boolean>(false);
   const [glassTheme, setGlassTheme] = useState<'frost-white' | 'glass-black'>(() => {
     try {
       const saved = localStorage.getItem('sr_ui_glass_theme_v3');
@@ -179,18 +183,30 @@ export default function App() {
     setGlassTheme((prev) => (prev === 'glass-black' ? 'frost-white' : 'glass-black'));
   }, []);
 
+  const isSuperAdmin = useMemo(() => isSuperAdminUser(currentUser), [currentUser]);
+
   // Entities state
   const [config, setConfig] = useState<AppConfig>(loadAppConfig);
   const [printBranch, setPrintBranch] = useState<"palembang" | "oki">("palembang");
   const effectiveConfig = useMemo(() => {
+    const userNip = formatUserNip(currentUser?.nip);
+    const userScopedConfig: AppConfig = currentUser
+      ? {
+          ...config,
+          defaultCaretakerName: currentUser.fullName || config.defaultCaretakerName || config.waliAsrama,
+          defaultCaretakerNip: userNip || config.defaultCaretakerNip || '',
+          defaultCaretakerTitle: currentUser.jobTitle || config.defaultCaretakerTitle || 'Wali Asuh'
+        }
+      : config;
+
     if (printBranch === "oki") {
       return {
-        ...config,
+        ...userScopedConfig,
         kopKanan: "SEKOLAH RAKYAT TERINTEGRASI 01 OKI\nDesa Mulyaguna, Serapek, Kecamatan Teluk Gelam\nKabupaten Ogan Komering Ilir Sumatera Selatan 30671"
       };
     }
-    return config;
-  }, [config, printBranch]);
+    return userScopedConfig;
+  }, [config, printBranch, currentUser]);
   const [students, setStudents] = useState<Student[]>(loadStudents);
   const [violations, setViolations] = useState<Violation[]>(loadViolations);
   const [counseling, setCounseling] = useState<Counseling[]>(loadCounseling);
@@ -431,13 +447,19 @@ export default function App() {
       setUserRole(user.role);
       setIsLoggedIn(true);
 
+      const superAdminLogin = isSuperAdminUser(updatedUser);
       if (user.role === 'guru' && ['students', 'report-card', 'settings'].includes(activeTab)) {
         setActiveTab('dashboard');
+      } else if (!superAdminLogin && activeTab === 'settings') {
+        setActiveTab('dashboard');
+      }
+      if (!superAdminLogin) {
+        setUserAccountsSubTab('profile');
       }
 
       showToast(
         'Login Berhasil',
-        `Selamat datang, ${user.fullName} (${user.jobTitle}).`,
+        `Selamat datang, ${user.fullName} (${user.jobTitle}). Identitas surat & laporan otomatis atas nama Anda.`,
         'success'
       );
     },
@@ -446,6 +468,31 @@ export default function App() {
 
   const handleUpdateUserAccounts = useCallback(
     (nextUsers: UserAccount[], updatedSelf?: UserAccount) => {
+      if (!isSuperAdmin) {
+        if (!currentUser || !updatedSelf || updatedSelf.id !== currentUser.id) {
+          showToast(
+            'Akses Ditolak',
+            'Hanya Admin Utama (M ARDIAN NUGRAHA) yang dapat mengubah akun pengguna lain.',
+            'error'
+          );
+          return;
+        }
+        const safeSelf: UserAccount = {
+          ...updatedSelf,
+          id: currentUser.id,
+          role: currentUser.role,
+          isActive: currentUser.isActive
+        };
+        setUserAccounts((prev) => {
+          const safeNext = prev.map((u) => (u.id === currentUser.id ? safeSelf : u));
+          saveUserAccountsJSONDatabase(safeNext);
+          return safeNext;
+        });
+        autoSaveJSONSnapshot();
+        setCurrentUser(safeSelf);
+        return;
+      }
+
       setUserAccounts(nextUsers);
       saveUserAccountsJSONDatabase(nextUsers);
       autoSaveJSONSnapshot();
@@ -455,20 +502,33 @@ export default function App() {
         sessionStorage.setItem('sr_user_role', updatedSelf.role);
       }
     },
-    []
+    [isSuperAdmin, currentUser, showToast]
   );
 
-  // Restrict Guru role from accessing prohibited tabs
+  // Enforce role & super-admin (M ARDIAN NUGRAHA) access control
   useEffect(() => {
-    if (isLoggedIn && userRole === 'guru' && ['students', 'report-card', 'settings'].includes(activeTab)) {
+    if (!isLoggedIn) return;
+    if (!isSuperAdmin && userAccountsSubTab === 'directory') {
+      setUserAccountsSubTab('profile');
+    }
+    if (!isSuperAdmin && activeTab === 'settings') {
+      setActiveTab('dashboard');
+      showToast(
+        'Akses Panel Admin Dibatasi',
+        'Hanya Admin Utama (M ARDIAN NUGRAHA) yang dapat mengakses Panel Admin & Pengaturan Sistem.',
+        'warning'
+      );
+      return;
+    }
+    if (userRole === 'guru' && ['students', 'report-card'].includes(activeTab)) {
       setActiveTab('dashboard');
       showToast(
         'Akses Terbatas',
-        'Role Guru tidak dapat mengakses Data Murid, Rapor Keasramaan, dan Pengaturan Sistem.',
+        'Role Guru tidak dapat mengakses Data Murid dan Rapor Keasramaan.',
         'warning'
       );
     }
-  }, [userRole, activeTab, isLoggedIn, showToast]);
+  }, [userRole, isSuperAdmin, activeTab, userAccountsSubTab, isLoggedIn, showToast]);
 
   const handleUpdateAnnouncement = useCallback(async (msg: string) => {
     setAnnouncement(msg);
@@ -581,8 +641,10 @@ export default function App() {
     'report-card': 'Rapor & Rekapitulasi',
     recap: 'Rapor & Rekapitulasi',
     'kemensos-report': 'Format Pencatatan & Pelaporan Kemensos RI & Sekolah Rakyat',
-    'user-accounts': 'Profil Pengguna & Manajemen 18 Akun (JSON)',
-    settings: 'Pengaturan & Kustomisasi Sistem'
+    'user-accounts': isSuperAdmin
+      ? 'Profil Manajemen & 18 Akun Pengguna (JSON)'
+      : 'Profil & Pengaturan Pengguna',
+    settings: 'Panel Admin & Pengaturan Sistem'
   };
 
   const backupDatabaseToDrive = useCallback(async () => {
@@ -2690,6 +2752,7 @@ export default function App() {
             users={userAccounts}
             onLoginSuccess={handleLoginSuccess} 
             onOpenStudentAssessment={() => setIsStudentAssessmentModalOpen(true)}
+            onOpenTutorialVideo={() => setIsTutorialVideoOpen(true)}
             glassTheme={glassTheme}
             onToggleGlassTheme={handleToggleGlassTheme}
           />
@@ -2718,8 +2781,8 @@ export default function App() {
           sidebarOrder={config.sidebarOrder}
         />
 
-        {/* Main Content Workspace Panel (Uko Soft #F3F4F9 Canvas) */}
-        <main className="flex-1 flex flex-col min-w-0 bg-[#F3F4F9] dark:bg-[#0F1420] overflow-x-clip">
+        {/* Main Content Workspace Panel (Inset Rounded Frosted White Sheet inside Royal Navy Frame) */}
+        <main className="flex-1 flex flex-col min-w-0 evergreen-workspace md:my-3 md:mr-3 md:rounded-[28px] md:shadow-[0_20px_60px_rgba(15,23,42,0.28)] md:border md:border-white/75 dark:md:border-slate-700/40 overflow-x-clip">
           <Header
             activeTabTitle={tabTitles[activeTab] || 'Dashboard'}
             config={effectiveConfig}
@@ -2728,6 +2791,10 @@ export default function App() {
             onToggleMobileSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
             onToggleCollapseDesktop={() => setIsCollapsedDesktop((prev) => !prev)}
             onNavigateTab={setActiveTab}
+            onQuickActionViolation={() => {
+              setActiveTab('violations');
+              setIsViolationModalOpenExternal(true);
+            }}
             pendingCount={
               connectingJournals.filter((j) => j.status === 'Menunggu Respon').length +
               leaves.filter((l) => l.status === 'Active').length
@@ -2736,10 +2803,11 @@ export default function App() {
             userRole={userRole}
             currentUser={currentUser}
             onOpenUserAccounts={(subTab = 'profile') => {
-              setUserAccountsSubTab(subTab);
+              setUserAccountsSubTab(isSuperAdmin ? subTab : 'profile');
               setActiveTab('user-accounts');
             }}
             onOpenDriveModal={() => setIsDriveModalOpen(true)}
+            onOpenTutorialVideo={() => setIsTutorialVideoOpen(true)}
             connectionStatus={connectionStatus}
             lastPingTime={lastPingTime}
             lastPushTime={lastPushTime}
@@ -2754,7 +2822,7 @@ export default function App() {
             onToggleGlassTheme={handleToggleGlassTheme}
           />
 
-          <div className="flex-1 px-4 pt-2 pb-24 sm:px-8 sm:pb-24 md:px-8 md:pb-8 space-y-5 md:space-y-6 overflow-y-auto overflow-x-hidden">
+          <div className="flex-1 px-4 pt-5 pb-24 sm:px-6 sm:pb-24 md:px-6 md:pb-8 space-y-5 overflow-y-auto overflow-x-hidden">
             {currentUser?.mustChangePassword && activeTab !== 'user-accounts' && (
               <div className="no-print bg-amber-50 dark:bg-amber-500/12 border border-amber-200 dark:border-amber-500/30 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -2769,7 +2837,7 @@ export default function App() {
                     setUserAccountsSubTab('profile');
                     setActiveTab('user-accounts');
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-[#4E97FD] hover:bg-[#3B82F6] text-white font-semibold text-xs shrink-0 cursor-pointer transition-colors"
+                  className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#1e3a8a] to-blue-600 hover:from-[#172e50] hover:to-blue-700 text-white font-semibold text-xs shrink-0 cursor-pointer transition-all shadow-xs"
                 >
                   Ubah Password Sekarang
                 </button>
@@ -2841,6 +2909,7 @@ export default function App() {
                   setIsStudentAssessmentModalOpen(true);
                 }}
                 config={effectiveConfig}
+                currentUser={currentUser}
                 initialStudentId={profileStudentId}
                 onSaveStudent={handleSaveStudent}
                 onDeleteStudent={handleDeleteStudent}
@@ -2884,6 +2953,7 @@ export default function App() {
                 records={menstruationRecords}
                 config={effectiveConfig}
                 userRole={userRole}
+                currentUser={currentUser}
                 onSaveRecord={handleSaveMenstruationRecord}
                 onDeleteRecord={handleDeleteMenstruationRecord}
                 onShowToast={showToast}
@@ -2940,6 +3010,7 @@ export default function App() {
                 isViolationModalOpenExternal={isViolationModalOpenExternal}
                 onCloseExternalModal={() => setIsViolationModalOpenExternal(false)}
                 currentUserName={currentUser?.fullName}
+                currentUser={currentUser}
               />
             )}
 
@@ -2948,6 +3019,7 @@ export default function App() {
                 students={studentsWithViolationCounts}
                 leaves={leaves}
                 config={effectiveConfig}
+                currentUser={currentUser}
                 onSaveLeave={handleSaveLeave}
                 onDeleteLeave={handleDeleteLeave}
                 onUpdateStatus={handleUpdateLeaveStatus}
@@ -2965,6 +3037,7 @@ export default function App() {
                 onSaveRecord={handleSaveMedicalRecord}
                 onDeleteRecord={handleDeleteMedicalRecord}
                 config={effectiveConfig}
+                currentUser={currentUser}
                 onReconcileShadowData={handleReconcileShadowData}
                 onShowToast={showToast}
               />
@@ -2976,6 +3049,7 @@ export default function App() {
                 students={studentsWithViolationCounts}
                 config={effectiveConfig}
                 userRole={userRole}
+                currentUser={currentUser}
                 onSaveJournal={handleSaveConnectingJournal}
                 onDeleteJournal={handleDeleteConnectingJournal}
                 onRespondJournal={handleRespondConnectingJournal}
@@ -2994,6 +3068,7 @@ export default function App() {
                 onShowToast={showToast}
                 onAskConfirm={askConfirm}
                 userRole={userRole}
+                currentUser={currentUser}
               />
             )}
 
@@ -3006,6 +3081,7 @@ export default function App() {
                 onShowToast={showToast}
                 onAskConfirm={askConfirm}
                 userRole={userRole}
+                currentUser={currentUser}
               />
             )}
 
@@ -3014,6 +3090,7 @@ export default function App() {
                 showToast={showToast} 
                 askConfirm={askConfirm} 
                 config={effectiveConfig}
+                currentUser={currentUser}
                 meetingMinutes={meetingMinutes}
                 onSaveMinute={handleSaveMeetingMinute}
                 onDeleteMinute={handleDeleteMeetingMinute}
@@ -3060,6 +3137,7 @@ export default function App() {
               <KemensosLoggingTab
                 students={studentsWithViolationCounts}
                 config={effectiveConfig}
+                currentUser={currentUser}
                 logRecords={kemensosLogRecords}
                 onSaveLogRecord={handleSaveKemensosLogRecord}
                 onDeleteLogRecord={handleDeleteKemensosLogRecord}
@@ -3074,6 +3152,7 @@ export default function App() {
                 students={studentsWithViolationCounts}
                 prayerAttendance={prayerAttendance}
                 config={effectiveConfig}
+                currentUser={currentUser}
                 onShowToast={showToast}
                 initialStudentId={profileStudentId}
               />
@@ -3103,14 +3182,14 @@ export default function App() {
                 currentUser={currentUser}
                 users={userAccounts}
                 config={effectiveConfig}
-                initialSubTab={userAccountsSubTab}
+                initialSubTab={isSuperAdmin ? userAccountsSubTab : 'profile'}
                 onUpdateUsers={handleUpdateUserAccounts}
                 onShowToast={showToast}
                 onAskConfirm={askConfirm}
               />
             )}
 
-            {activeTab === 'settings' && userRole === 'admin' && (
+            {activeTab === 'settings' && isSuperAdmin && (
               <SettingsTab
                 config={config}
                 onSaveConfig={handleSaveConfig}
@@ -3155,6 +3234,25 @@ export default function App() {
         onDatabaseRestored={handleDatabaseRestoredFromDrive}
         onShowToast={showToast}
         onAskConfirm={askConfirm}
+      />
+
+      {/* Video Ilustrasi Penggunaan Aplikasi Modal (HD Canvas + Download) */}
+      <AppTutorialVideoModal
+        isOpen={isTutorialVideoOpen}
+        onClose={() => setIsTutorialVideoOpen(false)}
+        initialTrack={
+          !isLoggedIn
+            ? 'overview'
+            : activeTab === 'special-chronology'
+            ? 'shift-handover'
+            : activeTab === 'violations' || activeTab === 'counseling'
+            ? 'case-report'
+            : 'overview'
+        }
+        currentUserName={currentUser?.fullName}
+        totalUsers={userAccounts.filter((u) => u.isActive).length}
+        users={userAccounts}
+        onShowToast={showToast}
       />
     </div>
   );

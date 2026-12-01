@@ -29,6 +29,7 @@ import {
   downloadUserAccountsJSON,
   getUserInitials,
   hashPassword,
+  isSuperAdminUser,
   parseImportedUserAccountsJSON,
   resetAllUsersToDefaultPassword,
   resetSingleUserToDefaultPassword,
@@ -56,14 +57,14 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
   onShowToast,
   onAskConfirm
 }) => {
-  const isAdmin = currentUser.role === 'admin';
+  const isSuperAdmin = isSuperAdminUser(currentUser);
   const [activeSubTab, setActiveSubTab] = useState<'profile' | 'directory'>(
-    initialSubTab === 'directory' && isAdmin ? 'directory' : 'profile'
+    initialSubTab === 'directory' && isSuperAdmin ? 'directory' : 'profile'
   );
 
   useEffect(() => {
-    setActiveSubTab(initialSubTab === 'directory' && isAdmin ? 'directory' : 'profile');
-  }, [initialSubTab, isAdmin]);
+    setActiveSubTab(initialSubTab === 'directory' && isSuperAdmin ? 'directory' : 'profile');
+  }, [initialSubTab, isSuperAdmin]);
 
   // Own profile edit state
   const [myFullName, setMyFullName] = useState(currentUser.fullName);
@@ -157,6 +158,11 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
       return;
     }
 
+    if (!isSuperAdmin && cleanUsername === 'ardian.nugraha') {
+      onShowToast('Username Dilindungi', 'Username tersebut khusus untuk Admin Utama.', 'error');
+      return;
+    }
+
     const duplicate = users.some(
       (u) => u.id !== currentUser.id && u.username.toLowerCase() === cleanUsername
     );
@@ -230,6 +236,7 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
   };
 
   const openEditUserModal = (user: UserAccount) => {
+    if (!isSuperAdmin) return;
     setIsAddingNewUser(false);
     setEditingUser(user);
     setEditFullName(user.fullName);
@@ -245,6 +252,7 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
   };
 
   const openAddUserModal = () => {
+    if (!isSuperAdmin) return;
     const nextNum = users.length + 1;
     setIsAddingNewUser(true);
     setEditingUser(null);
@@ -262,6 +270,10 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
 
   const handleSaveAdminUserModal = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isSuperAdmin) {
+      onShowToast('Akses Ditolak', 'Hanya Admin Utama (M ARDIAN NUGRAHA) yang dapat mengelola daftar akun.', 'error');
+      return;
+    }
     const cleanName = editFullName.trim();
     const cleanUsername = editUsername.trim().toLowerCase().replace(/\s+/g, '.');
 
@@ -354,6 +366,7 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
   };
 
   const handleResetSinglePasswordToDefault = async (target: UserAccount) => {
+    if (!isSuperAdmin) return;
     const confirmed = await onAskConfirm(
       'Reset ke Password Awal?',
       `Reset kata sandi akun "${target.fullName}" (@${target.username}) kembali ke kata sandi awal standar (${INITIAL_SETUP_PASSWORD})?`
@@ -371,6 +384,7 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
   };
 
   const handleResetAllPasswordsToDefault = async () => {
+    if (!isSuperAdmin) return;
     const confirmed = await onAskConfirm(
       `Reset Seluruh ${users.length} Akun ke ${INITIAL_SETUP_PASSWORD}?`,
       `Semua ${users.length} akun akan diset ulang kata sandinya menjadi ${INITIAL_SETUP_PASSWORD} (terenkripsi SHA-256 baru di JSON). Lanjutkan?`
@@ -388,6 +402,7 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
   };
 
   const handleDownloadJson = () => {
+    if (!isSuperAdmin) return;
     const fileName = downloadUserAccountsJSON(users);
     onShowToast(
       'Database User JSON Diunduh',
@@ -399,7 +414,7 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
   const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!isSuperAdmin || !file) return;
 
     try {
       const text = await file.text();
@@ -450,10 +465,10 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
             }`}
           >
             <User className="w-4 h-4" />
-            <span>Profil &amp; Password Saya</span>
+            <span>Profil &amp; Pengaturan Saya</span>
           </button>
 
-          {isAdmin && (
+          {isSuperAdmin && (
             <button
               type="button"
               onClick={() => setActiveSubTab('directory')}
@@ -464,7 +479,7 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
               }`}
             >
               <Users className="w-4 h-4" />
-              <span>Manajemen {users.length} Akun &amp; Database JSON</span>
+              <span>Profil Manajemen ({users.length} Akun &amp; JSON)</span>
             </button>
           )}
         </div>
@@ -628,8 +643,8 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
             </div>
 
             <div className="pt-2 flex items-center justify-between gap-3 flex-wrap">
-              <p className="text-[11px] text-zinc-400">
-                Nama profil otomatis tercantum sebagai petugas di Absen Sholat &amp; Pelanggaran.
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                Identitas ini (Nama, NIP, Jabatan &amp; Asrama) otomatis digunakan di Surat Resmi, Pelapor Kasus/Pelanggaran, Surat Izin, Konseling, UKS, Inspeksi Asrama, Kemensos &amp; Aktivitas Harian.
               </p>
               <button
                 type="submit"
@@ -727,8 +742,8 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
             </button>
           </form>
         </div>
-      ) : (
-        /* TAB 2: ADMIN 18-USER DIRECTORY & JSON DATABASE */
+      ) : isSuperAdmin ? (
+        /* TAB 2: ADMIN 18-USER DIRECTORY & JSON DATABASE (M ARDIAN NUGRAHA ONLY) */
         <div className="space-y-5">
           {/* Top Metrics + JSON Export/Import Actions */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -990,10 +1005,10 @@ export const UserAccountsTab: React.FC<UserAccountsTabProps> = ({
             </div>
           </div>
         </div>
-      )}
+      ) : null}
 
-      {/* Admin Edit / Create User Modal */}
-      {(editingUser || isAddingNewUser) && (
+      {/* Admin Edit / Create User Modal (Super Admin Only) */}
+      {isSuperAdmin && (editingUser || isAddingNewUser) && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
           onClick={() => {

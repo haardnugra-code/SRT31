@@ -56,7 +56,8 @@ import {
   ClassLevel,
   PsychologicalAssessment,
   StudentProfileHistoryNote,
-  ProfileHistoryRecordCategory
+  ProfileHistoryRecordCategory,
+  UserAccount
 } from '../types';
 import {
   calculateStudentDisciplineScore,
@@ -99,6 +100,7 @@ interface StudentProfileTabProps {
   psychologicalAssessments?: PsychologicalAssessment[];
   onStartPsychologicalTest?: (studentId: string) => void;
   config: AppConfig;
+  currentUser?: UserAccount | null;
   initialStudentId?: string;
   onBackToTable?: () => void;
   onSaveStudent: (student: Student, isEdit: boolean) => void;
@@ -210,6 +212,7 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
   psychologicalAssessments = [],
   onStartPsychologicalTest,
   config,
+  currentUser = null,
   initialStudentId,
   onBackToTable,
   onSaveStudent,
@@ -271,7 +274,8 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
   const [noteDescription, setNoteDescription] = useState<string>('');
   const [notePointsBonus, setNotePointsBonus] = useState<number>(10);
   const [noteFollowUp, setNoteFollowUp] = useState<string>('');
-  const [noteRecorderName, setNoteRecorderName] = useState<string>('');
+  const defaultLoggedRecorder = currentUser?.fullName || config.defaultCaretakerName || '';
+  const [noteRecorderName, setNoteRecorderName] = useState<string>(defaultLoggedRecorder);
 
   // Inline Violation Form State
   const [editingViolationId, setEditingViolationId] = useState<string | null>(null);
@@ -280,8 +284,17 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
   const [vText, setVText] = useState<string>('');
   const [vSanction, setVSanction] = useState<string>('Teguran lisan & pembinaan wali asuh');
   const [vNote, setVNote] = useState<string>('');
-  const [vReporter, setVReporter] = useState<string>('');
+  const [vReporter, setVReporter] = useState<string>(defaultLoggedRecorder);
   const jsonFileInputRef = React.useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!editingNoteId && defaultLoggedRecorder) {
+      setNoteRecorderName(defaultLoggedRecorder);
+    }
+    if (!editingViolationId && defaultLoggedRecorder) {
+      setVReporter(defaultLoggedRecorder);
+    }
+  }, [defaultLoggedRecorder, editingNoteId, editingViolationId]);
 
   // Quick Daily Checklist Form State
   const [isQuickChecklistOpen, setIsQuickChecklistOpen] = useState(false);
@@ -608,7 +621,7 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
     setNotePointsBonus(preset.pointsBonus);
     setNoteFollowUp(preset.followUp);
     if (!noteRecorderName) {
-      setNoteRecorderName(currentStudent.caretaker || config.waliAsrama || 'Wali Asuh');
+      setNoteRecorderName(defaultLoggedRecorder || currentStudent.caretaker || config.waliAsrama || 'Wali Asuh');
     }
     onShowToast('Auto-Fill Profil Baik', `Contoh catatan "${preset.label}" dimuat ke kolom form.`, 'info');
   };
@@ -635,7 +648,7 @@ export const StudentProfileTab: React.FC<StudentProfileTabProps> = ({
       description: noteDescription.trim(),
       pointsBonus: Number(notePointsBonus) || 0,
       followUpOrAppreciation: noteFollowUp.trim() || 'Tercatat dalam arsip JSON portofolio siswa.',
-      recorderName: noteRecorderName.trim() || currentStudent.caretaker || config.waliAsrama || 'Wali Asuh',
+      recorderName: noteRecorderName.trim() || defaultLoggedRecorder || currentStudent.caretaker || config.waliAsrama || 'Wali Asuh',
       semester: config.semester || 'Genap',
       academicYear: config.academicYear || '2025/2026',
       createdAt: new Date().toISOString(),

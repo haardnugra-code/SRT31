@@ -7,36 +7,36 @@
 }
 
 :root {
-  --sh-shell-bg: #f3f4f9;
-  --sh-surface: #ffffff;
-  --sh-surface-subtle: #f7f8fc;
-  --sh-border: #eef0f7;
-  --sh-border-strong: #e2e8f0;
-  --sh-ink: #1e293b;
-  --sh-ink-muted: #94a3b8;
-  --sh-primary: #4e97fd;
-  --sh-coral: #ff8a65;
-  --sh-purple: #8b5cf6;
-  --sh-shadow-sm: 0 8px 24px rgba(37, 43, 66, 0.04);
-  --sh-shadow-md: 0 14px 34px rgba(37, 43, 66, 0.07);
-  --sh-shadow-popover: 0 18px 44px rgba(15, 23, 42, 0.12);
+  --sh-shell-bg: #1e3a5f;
+  --sh-surface: rgba(255, 255, 255, 0.88);
+  --sh-surface-subtle: rgba(241, 245, 249, 0.78);
+  --sh-border: rgba(30, 58, 95, 0.11);
+  --sh-border-strong: rgba(29, 78, 216, 0.22);
+  --sh-ink: #0f172a;
+  --sh-ink-muted: #64748b;
+  --sh-accent: #1d4ed8;
+  --sh-accent-hover: #1e40af;
+  --sh-accent-soft: #dbeafe;
+  --sh-shadow-sm: 0 8px 24px rgba(15, 23, 42, 0.05);
+  --sh-shadow-md: 0 14px 36px rgba(30, 58, 95, 0.1);
+  --sh-shadow-popover: 0 18px 44px rgba(15, 23, 42, 0.16);
 }
 
 .dark {
   color-scheme: dark;
-  --sh-shell-bg: #0f1420;
-  --sh-surface: #171e2e;
-  --sh-surface-subtle: #1e2638;
-  --sh-border: rgba(255, 255, 255, 0.08);
-  --sh-border-strong: rgba(255, 255, 255, 0.14);
+  --sh-shell-bg: #070d19;
+  --sh-surface: rgba(15, 25, 46, 0.82);
+  --sh-surface-subtle: rgba(23, 37, 68, 0.68);
+  --sh-border: rgba(148, 163, 184, 0.18);
+  --sh-border-strong: rgba(96, 165, 250, 0.32);
   --sh-ink: #f8fafc;
   --sh-ink-muted: #94a3b8;
-  --sh-primary: #4e97fd;
-  --sh-coral: #ff8a65;
-  --sh-purple: #a78bfa;
-  --sh-shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.35);
-  --sh-shadow-md: 0 14px 36px rgba(0, 0, 0, 0.5);
-  --sh-shadow-popover: 0 24px 56px rgba(0, 0, 0, 0.7);
+  --sh-accent: #3b82f6;
+  --sh-accent-hover: #2563eb;
+  --sh-accent-soft: rgba(59, 130, 246, 0.16);
+  --sh-shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --sh-shadow-md: 0 14px 34px rgba(0, 0, 0, 0.55);
+  --sh-shadow-popover: 0 22px 52px rgba(0, 0, 0, 0.75);
 }
 
 body {
@@ -164,64 +164,99 @@ body {
 }
 
 /* ==========================================
-   UKO SOFT DASHBOARD SHELL SYSTEM
+   ROYAL NAVY SHELL + FROSTED ICE-WHITE GLASS
    ========================================== */
 
 .glass-app-canvas {
-  background-color: var(--sh-shell-bg);
+  background: linear-gradient(160deg, #172e50 0%, #1e40af 50%, #1e3a5f 100%);
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-.glass-panel {
+.dark .glass-app-canvas {
+  background: linear-gradient(160deg, #060b16 0%, #0d1a33 52%, #070e1d 100%);
+}
+
+.evergreen-workspace {
+  background-color: rgba(255, 255, 255, 0.96);
+  background-image:
+    radial-gradient(circle at 88% 10%, rgba(219, 234, 254, 0.65) 0%, transparent 42%),
+    radial-gradient(circle at 12% 88%, rgba(209, 250, 229, 0.42) 0%, transparent 44%),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.96) 100%);
+}
+
+.dark .evergreen-workspace {
+  background-color: #091121;
+  background-image:
+    radial-gradient(circle at 86% 12%, rgba(37, 99, 235, 0.16) 0%, transparent 42%),
+    radial-gradient(circle at 14% 88%, rgba(13, 148, 136, 0.14) 0%, transparent 44%),
+    linear-gradient(145deg, #091121 0%, #0f1b33 100%);
+}
+
+.glass-panel,
+.evergreen-card {
   background-color: var(--sh-surface);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
   border: 1px solid var(--sh-border);
-  box-shadow: var(--sh-shadow-sm);
+  box-shadow: var(--sh-shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  border-radius: 20px;
   transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.dark .glass-panel,
+.dark .evergreen-card {
+  box-shadow: var(--sh-shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .glass-panel-strong {
   background-color: var(--sh-surface);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
   border: 1px solid var(--sh-border-strong);
-  box-shadow: var(--sh-shadow-md);
+  box-shadow: var(--sh-shadow-md), inset 0 1px 0 rgba(255, 255, 255, 0.85);
   transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .glass-surface-subtle {
   background-color: var(--sh-surface-subtle);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--sh-border);
   transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .glass-popover {
-  background-color: var(--sh-surface);
+  background-color: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
   border: 1px solid var(--sh-border-strong);
   box-shadow: var(--sh-shadow-popover);
 }
 
-.uko-card {
-  background-color: var(--sh-surface);
-  border-radius: 18px;
-  border: 1px solid var(--sh-border);
-  box-shadow: var(--sh-shadow-sm);
+.dark .glass-popover {
+  background-color: rgba(15, 25, 46, 0.95);
 }
 
 @media print {
   .glass-app-canvas,
   .dark .glass-app-canvas,
+  .evergreen-workspace,
+  .dark .evergreen-workspace,
   .glass-panel,
+  .evergreen-card,
   .glass-panel-strong,
   .glass-surface-subtle,
-  .glass-popover,
-  .uko-card {
+  .glass-popover {
     background: #ffffff !important;
     background-image: none !important;
     color: #000000 !important;
     box-shadow: none !important;
     border-color: #e5e7eb !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 }
 
-/* Mobile responsiveness & clean horizontal scrollbars */
 html, body {
   overflow-x: clip;
   -webkit-tap-highlight-color: transparent;

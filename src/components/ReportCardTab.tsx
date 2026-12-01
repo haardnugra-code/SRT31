@@ -190,9 +190,12 @@ export const ReportCardTab: React.FC<ReportCardTabProps> = ({
     if (!selectedStudentId) return;
 
     if (student) {
-      setCustomCaretaker(student.caretaker || '');
-      const foundWali = config.waliAsuhList.find((w) => w.split('|')[0].trim() === student.caretaker);
-      if (foundWali && foundWali.split('|')[1]) {
+      const preferredCaretaker = config.defaultCaretakerName || student.caretaker || '';
+      setCustomCaretaker(preferredCaretaker);
+      const foundWali = config.waliAsuhList.find((w) => w.split('|')[0].trim() === preferredCaretaker);
+      if (config.defaultCaretakerNip) {
+        setCustomCaretakerNip(config.defaultCaretakerNip);
+      } else if (foundWali && foundWali.split('|')[1]) {
         setCustomCaretakerNip(foundWali.split('|')[1].trim());
       } else {
         setCustomCaretakerNip('');

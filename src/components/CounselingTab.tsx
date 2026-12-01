@@ -42,8 +42,10 @@ import {
   CounselingType,
   CounselingUrgency,
   CounselingStatus,
-  AppConfig
+  AppConfig,
+  UserAccount
 } from '../types';
+import { formatUserNip } from '../services/userAccounts';
 import { formatDateIndonesian } from '../utils/dateFormatter';
 import { printCounselingSessionPDF, printCounselingRecapPDF } from '../services/pdfGenerator';
 
@@ -51,6 +53,7 @@ interface CounselingTabProps {
   students: Student[];
   counseling: Counseling[];
   config: AppConfig;
+  currentUser?: UserAccount | null;
   onSaveCounseling: (counseling: Counseling, isEdit: boolean) => void;
   onDeleteCounseling: (id: string) => void;
   onUpdateStatus: (id: string, status: CounselingStatus) => void;
@@ -96,6 +99,7 @@ export const CounselingTab: React.FC<CounselingTabProps> = ({
   students,
   counseling,
   config,
+  currentUser = null,
   onSaveCounseling,
   onDeleteCounseling,
   onUpdateStatus,
@@ -120,9 +124,21 @@ export const CounselingTab: React.FC<CounselingTabProps> = ({
   const [time, setTime] = useState<string>('14:00 - 15:00 WIB');
   const [sessionNumber, setSessionNumber] = useState<number>(1);
   const [location, setLocation] = useState<string>('Ruang Bimbingan & Konseling (BK)');
-  const [counselor, setCounselor] = useState<string>('Ibu Rahmawati, S.Psi.');
-  const [counselorNip, setCounselorNip] = useState<string>('');
-  const [accompanyingPerson, setAccompanyingPerson] = useState<string>('');
+  const defaultCounselorName = currentUser?.fullName || config.defaultCaretakerName || config.waliAsrama || 'Konselor / Wali Asuh';
+  const defaultCounselorNip = formatUserNip(currentUser?.nip) || formatUserNip(config.defaultCaretakerNip) || '';
+  const [counselor, setCounselor] = useState<string>(defaultCounselorName);
+  const [counselorNip, setCounselorNip] = useState<string>(defaultCounselorNip);
+  const [accompanyingPerson, setAccompanyingPerson] = useState<string>(currentUser?.fullName || '');
+
+  useEffect(() => {
+    if (!editingCounselingId) {
+      setCounselor(defaultCounselorName);
+      setCounselorNip(defaultCounselorNip);
+      if (currentUser?.fullName) {
+        setAccompanyingPerson(currentUser.fullName);
+      }
+    }
+  }, [defaultCounselorName, defaultCounselorNip, currentUser?.fullName, editingCounselingId]);
   const [counselingType, setCounselingType] = useState<CounselingType>('Konseling Individu');
   const [counselingField, setCounselingField] = useState<CounselingField>('Pribadi');
   const [urgencyLevel, setUrgencyLevel] = useState<CounselingUrgency>('Rutin');
@@ -288,9 +304,9 @@ export const CounselingTab: React.FC<CounselingTabProps> = ({
     setTime('14:00 - 15:00 WIB');
     setSessionNumber(studentExistingSessions + 1);
     setLocation('Ruang Bimbingan & Konseling (BK)');
-    setCounselor('Ibu Rahmawati, S.Psi.');
-    setCounselorNip('198504122010012015');
-    setAccompanyingPerson(students.find((s) => s.id === targetSid)?.caretaker || '');
+    setCounselor(defaultCounselorName);
+    setCounselorNip(defaultCounselorNip);
+    setAccompanyingPerson(currentUser?.fullName || students.find((s) => s.id === targetSid)?.caretaker || '');
     setCounselingType('Konseling Individu');
     setCounselingField('Pribadi');
     setUrgencyLevel('Rutin');
@@ -321,8 +337,8 @@ export const CounselingTab: React.FC<CounselingTabProps> = ({
     setTime(c.time || '14:00 - 15:00 WIB');
     setSessionNumber(c.sessionNumber || 1);
     setLocation(c.location || 'Ruang Bimbingan & Konseling (BK)');
-    setCounselor(c.counselor || 'Ibu Rahmawati, S.Psi.');
-    setCounselorNip(c.counselorNip || '');
+    setCounselor(c.counselor || defaultCounselorName);
+    setCounselorNip(c.counselorNip || defaultCounselorNip);
     setAccompanyingPerson(c.accompanyingPerson || '');
     setCounselingType(c.counselingType || 'Konseling Individu');
     setCounselingField(c.counselingField || 'Pribadi');

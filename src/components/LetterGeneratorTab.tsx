@@ -33,7 +33,8 @@ import {
   Scan,
   UserX
 } from 'lucide-react';
-import { Student, AppConfig, OfficialLetter, OfficialLetterType, LetterSupplyItem, PrayerAttendance } from '../types';
+import { Student, AppConfig, OfficialLetter, OfficialLetterType, LetterSupplyItem, PrayerAttendance, UserAccount } from '../types';
+import { formatUserNip } from '../services/userAccounts';
 import { generateOfficialLetterPDF } from '../services/letterPdfGenerator';
 import { loadOfficialLetters, saveOfficialLetters } from '../services/storage';
 import { formatDateIndonesian } from '../utils/dateFormatter';
@@ -42,6 +43,7 @@ interface LetterGeneratorTabProps {
   students: Student[];
   prayerAttendance?: PrayerAttendance[];
   config: AppConfig;
+  currentUser?: UserAccount | null;
   onShowToast: (title: string, message: string, type: 'success' | 'error' | 'warning') => void;
   initialStudentId?: string;
   initialLetterType?: OfficialLetterType;
@@ -85,6 +87,7 @@ export const LetterGeneratorTab: React.FC<LetterGeneratorTabProps> = ({
   students,
   prayerAttendance = [],
   config,
+  currentUser = null,
   onShowToast,
   initialStudentId,
   initialLetterType = 'berita_acara_presensi',
@@ -137,10 +140,20 @@ export const LetterGeneratorTab: React.FC<LetterGeneratorTabProps> = ({
   const [recipientOffice, setRecipientOffice] = useState<string>('Sekolah Rakyat 31 Palembang');
   const [recipientAddress, setRecipientAddress] = useState<string>('di Tempat');
 
-  // Author / Caretaker
-  const [authorName, setAuthorName] = useState<string>(() => config.waliAsrama || 'Wali Asuh Asrama');
-  const [authorNipOrId, setAuthorNipOrId] = useState<string>('');
-  const [authorRole, setAuthorRole] = useState<string>('Wali Asuh Asrama Mandiri');
+  // Author / Caretaker (otomatis mengikuti akun yang sedang login)
+  const resolvedAuthorName = currentUser?.fullName || config.defaultCaretakerName || config.waliAsrama || 'Wali Asuh Asrama';
+  const resolvedAuthorNip = formatUserNip(currentUser?.nip) || formatUserNip(config.defaultCaretakerNip) || '';
+  const resolvedAuthorRole = currentUser?.jobTitle || config.defaultCaretakerTitle || 'Wali Asuh Asrama Mandiri';
+
+  const [authorName, setAuthorName] = useState<string>(resolvedAuthorName);
+  const [authorNipOrId, setAuthorNipOrId] = useState<string>(resolvedAuthorNip);
+  const [authorRole, setAuthorRole] = useState<string>(resolvedAuthorRole);
+
+  useEffect(() => {
+    setAuthorName(resolvedAuthorName);
+    setAuthorNipOrId(resolvedAuthorNip);
+    setAuthorRole(resolvedAuthorRole);
+  }, [currentUser?.id, resolvedAuthorName, resolvedAuthorNip, resolvedAuthorRole]);
 
   // Student Associated
   const [selectedStudentId, setSelectedStudentId] = useState<string>(initialStudentId || '');
@@ -342,10 +355,10 @@ export const LetterGeneratorTab: React.FC<LetterGeneratorTabProps> = ({
         setStudentBirthDate(st.birthDate || '');
         setStudentParentName(st.parentName || '');
         setStudentParentPhone(st.parentPhone || '');
-        if (st.caretaker) setAuthorName(st.caretaker);
+        if (!currentUser && st.caretaker) setAuthorName(st.caretaker);
       }
     }
-  }, [initialStudentId, students]);
+  }, [initialStudentId, students, currentUser]);
 
   // When student selection changes
   const handleStudentSelect = (id: string) => {
@@ -360,7 +373,7 @@ export const LetterGeneratorTab: React.FC<LetterGeneratorTabProps> = ({
       setStudentBirthDate(st.birthDate || '');
       setStudentParentName(st.parentName || '');
       setStudentParentPhone(st.parentPhone || '');
-      if (st.caretaker) setAuthorName(st.caretaker);
+      if (!currentUser && st.caretaker) setAuthorName(st.caretaker);
 
       // Auto update subject
       if (letterType === 'kronologi_kasus_psikologi') {

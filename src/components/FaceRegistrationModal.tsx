@@ -23,6 +23,14 @@ import {
   cacheStudentDescriptor,
   removeCachedStudentDescriptor,
 } from '../services/faceRecognitionService';
+import {
+  openMobileCameraStream,
+  stopMediaStream,
+  formatCameraError,
+  isMobileDevice,
+  CameraDeviceOption,
+  CameraFacingMode,
+} from '../utils/mobileCamera';
 
 interface FaceRegistrationModalProps {
   student: Student | null;
@@ -53,10 +61,19 @@ export const FaceRegistrationModal: React.FC<FaceRegistrationModalProps> = ({
   // Camera & Stream
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const activeDeviceIdRef = useRef<string>('');
+  const cameraAbortRef = useRef<AbortController | null>(null);
+  const isDetectingRef = useRef(false);
+
   const [isCameraActive, setIsCameraActive] = useState(false);
-  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
-  const [availableDevices, setAvailableDevices] = useState<MediaDeviceInfo[]>([]);
+  const [isStartingCamera, setIsStartingCamera] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [facingMode, setFacingMode] = useState<CameraFacingMode>('user');
+  const [isMirrored, setIsMirrored] = useState(true);
+  const [availableDevices, setAvailableDevices] = useState<CameraDeviceOption[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  const [cameraRetryNonce, setCameraRetryNonce] = useState(0);
 
   // Detection & Capture State
   const [faceQualityMessage, setFaceQualityMessage] = useState<string>('Mempersiapkan kamera & model AI...');
@@ -67,35 +84,42 @@ export const FaceRegistrationModal: React.FC<FaceRegistrationModalProps> = ({
   const [activeTab, setActiveTab] = useState<'camera' | 'upload'>('camera');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const nativeCameraInputRef = useRef<HTMLInputElement | null>(null);
   const detectIntervalRef = useRef<number | null>(null);
 
   // Stop camera helper
   const stopCamera = useCallback(() => {
+    if (cameraAbortRef.current) {
+      cameraAbortRef.current.abort();
+      cameraAbortRef.current = null;
+    }
     if (detectIntervalRef.current) {
       window.clearInterval(detectIntervalRef.current);
       detectIntervalRef.current = null;
     }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
+    isDetectingRef.current = false;
+    stopMediaStream(streamRef.current, videoRef.current);
+    streamRef.current = null;
     setIsCameraActive(false);
+    setIsStartingCamera(false);
+    setAutoplayBlocked(false);
     setIsFaceDetected(false);
   }, []);
 
-  // Initialize models and enumerate cameras
+  // Initialize models when modal opens (never tied to selectedDeviceId)
   useEffect(() => {
     if (!isOpen) {
       stopCamera();
       setCapturedPhoto(null);
       setCapturedDescriptor(null);
       setShowDeleteConfirm(false);
+      setCameraError(null);
       return;
     }
 
-    // Set initial view mode based on existing face
     setViewMode(hasExistingFace ? 'status' : 'capture');
     setShowDeleteConfirm(false);
+    setCameraError(null);
 
     let isMounted = true;
     setIsModelLoading(true);
@@ -107,7 +131,7 @@ export const FaceRegistrationModal: React.FC<FaceRegistrationModalProps> = ({
         if (success) {
           setIsModelLoading(false);
         } else {
-          setModelError('Gagal memuat model deteksi wajah AI. Periksa koneksi internet atau restart browser.');
+          setModelError('Gagal memuat model deteksi wajah AI. Periksa koneksi internet atau muat ulang halaman.');
           setIsModelLoading(false);
         }
       })
@@ -117,102 +141,167 @@ export const FaceRegistrationModal: React.FC<FaceRegistrationModalProps> = ({
         setIsModelLoading(false);
       });
 
-    // Enumerate video devices
-    navigator.mediaDevices?.enumerateDevices()
-      .then((devices) => {
-        if (!isMounted) return;
-        const videoInputs = devices.filter((d) => d.kind === 'videoinput');
-        setAvailableDevices(videoInputs);
-        if (videoInputs.length > 0 && !selectedDeviceId) {
-          setSelectedDeviceId(videoInputs[0].deviceId);
-        }
-      })
-      .catch(() => {});
-
     return () => {
       isMounted = false;
       stopCamera();
     };
-  }, [isOpen, hasExistingFace, stopCamera, selectedDeviceId]);
+  }, [isOpen, student?.id, hasExistingFace, stopCamera]);
 
-  // Live detection loop
+  // Live detection loop (non-overlapping, tuned for mobile CPUs)
   const startDetectionLoop = useCallback(() => {
     if (detectIntervalRef.current) {
       window.clearInterval(detectIntervalRef.current);
     }
 
-    detectIntervalRef.current = window.setInterval(async () => {
-      if (!videoRef.current || videoRef.current.paused || videoRef.current.ended) return;
+    const inputSize = isMobileDevice() ? 224 : 320;
+    const intervalMs = isMobileDevice() ? 450 : 350;
 
+    detectIntervalRef.current = window.setInterval(async () => {
+      const video = videoRef.current;
+      if (!video || video.paused || video.ended || video.readyState < 2 || isDetectingRef.current) {
+        return;
+      }
+
+      isDetectingRef.current = true;
       try {
-        const result = await extractSingleFaceDescriptor(videoRef.current);
-        if (result && result.detection.score > 0.45) {
+        const result = await extractSingleFaceDescriptor(video, inputSize);
+        if (result && result.detection.score > 0.42) {
           setIsFaceDetected(true);
-          setFaceQualityMessage('✓ Wajah terdeteksi jelas. Siap ambil foto!');
+          setFaceQualityMessage('Wajah terdeteksi jelas. Siap ambil foto!');
         } else {
           setIsFaceDetected(false);
           setFaceQualityMessage('Posisikan wajah tepat di dalam lingkaran.');
         }
       } catch {
         // Ignore frame extraction error
+      } finally {
+        isDetectingRef.current = false;
       }
-    }, 400);
+    }, intervalMs);
   }, []);
 
-  // Start Camera
-  const startCamera = useCallback(async () => {
-    stopCamera();
-    try {
-      const constraints: MediaStreamConstraints = {
-        video: selectedDeviceId
-          ? { deviceId: { exact: selectedDeviceId }, width: { ideal: 640 }, height: { ideal: 480 } }
-          : { facingMode, width: { ideal: 640 }, height: { ideal: 480 } },
-        audio: false,
-      };
+  // Manage camera lifecycle cleanly with AbortController & universal mobile fallback
+  useEffect(() => {
+    const shouldRun =
+      isOpen &&
+      !showDeleteConfirm &&
+      (viewMode === 'capture' || !hasExistingFace) &&
+      activeTab === 'camera' &&
+      !capturedPhoto &&
+      !isModelLoading &&
+      !modelError;
 
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      streamRef.current = stream;
+    if (!shouldRun) {
+      stopCamera();
+      return;
+    }
 
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
+    const controller = new AbortController();
+    cameraAbortRef.current = controller;
+    setIsStartingCamera(true);
+    setCameraError(null);
+    setAutoplayBlocked(false);
+    setFaceQualityMessage('Membuka kamera perangkat...');
+
+    let cancelled = false;
+
+    openMobileCameraStream({
+      facingMode,
+      deviceId: selectedDeviceId || undefined,
+      previousDeviceId: activeDeviceIdRef.current || undefined,
+      preferredWidth: 640,
+      preferredHeight: 480,
+      existingStream: streamRef.current,
+      videoElement: videoRef.current,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (cancelled || controller.signal.aborted) {
+          stopMediaStream(res.stream);
+          return;
+        }
+        streamRef.current = res.stream;
+        activeDeviceIdRef.current = res.activeDeviceId;
+        setAvailableDevices(res.cameras);
+        setIsMirrored(res.isMirrored);
+        setAutoplayBlocked(res.autoplayBlocked);
         setIsCameraActive(true);
+        setIsStartingCamera(false);
+        setCameraError(null);
         setFaceQualityMessage('Arahkan wajah ke lingkaran panduan.');
         startDetectionLoop();
-      }
-    } catch (err: any) {
-      console.error('Camera error:', err);
-      setFaceQualityMessage('Kamera tidak dapat diakses: ' + (err?.message || 'Izin ditolak'));
-      setIsCameraActive(false);
-    }
-  }, [facingMode, selectedDeviceId, startDetectionLoop, stopCamera]);
+      })
+      .catch((err) => {
+        if (cancelled || controller.signal.aborted) return;
+        console.error('Registration camera error:', err);
+        const message = formatCameraError(err);
+        setCameraError(message);
+        setFaceQualityMessage(message);
+        setIsCameraActive(false);
+        setIsStartingCamera(false);
+      });
 
-  // When switching to 'capture' view with camera tab, launch camera
-  useEffect(() => {
-    if (isOpen && viewMode === 'capture' && activeTab === 'camera' && !capturedPhoto && !isModelLoading) {
-      startCamera();
-    } else {
-      stopCamera();
-    }
-  }, [isOpen, viewMode, activeTab, capturedPhoto, isModelLoading, startCamera, stopCamera]);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (detectIntervalRef.current) {
+        window.clearInterval(detectIntervalRef.current);
+        detectIntervalRef.current = null;
+      }
+      isDetectingRef.current = false;
+    };
+  }, [
+    isOpen,
+    showDeleteConfirm,
+    viewMode,
+    hasExistingFace,
+    activeTab,
+    capturedPhoto,
+    isModelLoading,
+    modelError,
+    facingMode,
+    selectedDeviceId,
+    cameraRetryNonce,
+    startDetectionLoop,
+    stopCamera,
+  ]);
 
   // Flip camera (User <-> Environment)
   const handleFlipCamera = () => {
-    const nextMode = facingMode === 'user' ? 'environment' : 'user';
-    setFacingMode(nextMode);
+    const nextMode: CameraFacingMode = facingMode === 'user' ? 'environment' : 'user';
     setSelectedDeviceId('');
+    setFacingMode(nextMode);
+  };
+
+  // Manual play tap for iOS Safari autoplay restrictions
+  const handleManualPlay = async () => {
+    if (videoRef.current) {
+      try {
+        await videoRef.current.play();
+        setAutoplayBlocked(false);
+        return;
+      } catch {
+        // Fallback to full restart
+      }
+    }
+    setCameraRetryNonce((n) => n + 1);
   };
 
   // Capture Photo from Video Stream
   const handleCapturePhoto = async () => {
     if (!videoRef.current || !isCameraActive || isProcessingCapture) return;
 
+    const video = videoRef.current;
+    if (video.videoWidth === 0 || video.videoHeight === 0) {
+      onShowToast?.('Kamera Belum Siap', 'Tunggu tampilan kamera muncul lalu coba lagi.', 'warning');
+      return;
+    }
+
     setIsProcessingCapture(true);
     setFaceQualityMessage('Mengekstrak 128 vektor biometrik wajah...');
 
     try {
-      const video = videoRef.current;
-      const result = await extractSingleFaceDescriptor(video);
+      const result = await extractSingleFaceDescriptor(video, isMobileDevice() ? 320 : 416);
 
       if (!result) {
         onShowToast?.(
@@ -239,8 +328,7 @@ export const FaceRegistrationModal: React.FC<FaceRegistrationModalProps> = ({
         const cropW = Math.min(video.videoWidth - cropX, box.width + margin * 2);
         const cropH = Math.min(video.videoHeight - cropY, box.height + margin * 2);
 
-        // Mirror if user mode
-        if (facingMode === 'user') {
+        if (isMirrored) {
           ctx.translate(300, 0);
           ctx.scale(-1, 1);
         }
@@ -326,8 +414,9 @@ export const FaceRegistrationModal: React.FC<FaceRegistrationModalProps> = ({
   const handleRetake = () => {
     setCapturedPhoto(null);
     setCapturedDescriptor(null);
+    setCameraError(null);
     if (activeTab === 'camera') {
-      startCamera();
+      setCameraRetryNonce((n) => n + 1);
     }
   };
 
@@ -619,12 +708,63 @@ export const FaceRegistrationModal: React.FC<FaceRegistrationModalProps> = ({
                   <div className="relative bg-slate-950 rounded-2xl sm:rounded-3xl overflow-hidden aspect-square sm:aspect-[4/3] flex items-center justify-center border border-slate-800 shadow-inner">
                     <video
                       ref={videoRef}
+                      autoPlay
                       playsInline
                       muted
                       className={`w-full h-full object-cover ${
-                        facingMode === 'user' ? 'transform scale-x-[-1]' : ''
+                        isMirrored ? 'transform scale-x-[-1]' : ''
                       }`}
                     />
+
+                    {/* Loading / Error / Autoplay Blocked Overlay */}
+                    {(isStartingCamera || cameraError || autoplayBlocked) && (
+                      <div className="absolute inset-0 z-20 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center space-y-3">
+                        {isStartingCamera ? (
+                          <>
+                            <div className="w-9 h-9 border-3 border-red-500 border-t-transparent rounded-full animate-spin" />
+                            <p className="text-xs font-bold text-white">Membuka kamera HP...</p>
+                          </>
+                        ) : autoplayBlocked ? (
+                          <>
+                            <Camera className="w-10 h-10 text-emerald-400" />
+                            <p className="text-xs font-bold text-white max-w-xs">
+                              Ketuk tombol di bawah untuk mengaktifkan pratinjau kamera pada browser HP ini.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={handleManualPlay}
+                              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition active:scale-95"
+                            >
+                              Aktifkan Kamera
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <AlertCircle className="w-10 h-10 text-red-400" />
+                            <p className="text-xs font-bold text-white max-w-xs leading-relaxed">
+                              {cameraError}
+                            </p>
+                            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => setCameraRetryNonce((n) => n + 1)}
+                                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center gap-1.5 transition active:scale-95"
+                              >
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                Coba Lagi
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('upload')}
+                                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 transition active:scale-95"
+                              >
+                                Pakai Kamera Bawaan / Upload
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
 
                     {/* Face Guide Oval */}
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -635,7 +775,7 @@ export const FaceRegistrationModal: React.FC<FaceRegistrationModalProps> = ({
                             : 'border-white/50 bg-black/10'
                         }`}
                       >
-                        {!isFaceDetected && (
+                        {!isFaceDetected && isCameraActive && (
                           <span className="text-[11px] font-bold text-white/80 bg-black/60 px-3 py-1 rounded-full backdrop-blur-sm">
                             Posisikan Wajah Di Sini
                           </span>
@@ -644,7 +784,7 @@ export const FaceRegistrationModal: React.FC<FaceRegistrationModalProps> = ({
                     </div>
 
                     {/* Status Overlay */}
-                    <div className="absolute top-3 inset-x-3 flex items-center justify-between pointer-events-none">
+                    <div className="absolute top-3 inset-x-3 flex items-center justify-between pointer-events-none z-10">
                       <span
                         className={`text-[11px] font-bold px-3 py-1 rounded-full backdrop-blur-md flex items-center gap-1.5 shadow-sm transition ${
                           isFaceDetected
@@ -664,20 +804,43 @@ export const FaceRegistrationModal: React.FC<FaceRegistrationModalProps> = ({
                       <button
                         type="button"
                         onClick={handleFlipCamera}
-                        className="pointer-events-auto bg-black/60 hover:bg-black/80 active:scale-95 text-white p-2.5 rounded-full backdrop-blur-md transition shadow"
+                        className="pointer-events-auto bg-black/65 hover:bg-black/85 active:scale-95 text-white px-2.5 py-2 rounded-full backdrop-blur-md transition shadow flex items-center gap-1.5 text-[11px] font-bold"
                         title="Putar Kamera Depan / Belakang"
                       >
                         <SwitchCamera className="w-4 h-4" />
+                        <span>{facingMode === 'user' ? 'Depan' : 'Belakang'}</span>
                       </button>
                     </div>
 
                     {/* Bottom Guide Prompt */}
-                    <div className="absolute bottom-3 inset-x-3 text-center pointer-events-none">
+                    <div className="absolute bottom-3 inset-x-3 text-center pointer-events-none z-10">
                       <p className="text-[11px] font-semibold text-white bg-black/75 py-1.5 px-3 rounded-full backdrop-blur-md inline-block shadow max-w-[90%] truncate">
                         {faceQualityMessage}
                       </p>
                     </div>
                   </div>
+
+                  {/* Multi-lens Camera Selector for Multi-Camera Phones */}
+                  {availableDevices.length > 1 && (
+                    <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                      <Camera className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <select
+                        value={selectedDeviceId}
+                        onChange={(e) => setSelectedDeviceId(e.target.value)}
+                        className="flex-1 bg-transparent text-xs font-semibold text-slate-700 focus:outline-none truncate"
+                        aria-label="Pilih Lensa Kamera"
+                      >
+                        <option value="">
+                          Otomatis ({facingMode === 'user' ? 'Kamera Depan' : 'Kamera Belakang'})
+                        </option>
+                        {availableDevices.map((cam, idx) => (
+                          <option key={cam.deviceId || idx} value={cam.deviceId}>
+                            {cam.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   {/* Controls (Big Touch Shutter Button) */}
                   <div className="flex items-center justify-between pt-1 gap-2">
@@ -705,11 +868,30 @@ export const FaceRegistrationModal: React.FC<FaceRegistrationModalProps> = ({
                   </div>
                 </div>
               ) : (
-                /* UPLOAD FILE VIEW */
-                <div className="space-y-4">
+                /* UPLOAD FILE & NATIVE MOBILE CAMERA FALLBACK VIEW */
+                <div className="space-y-3">
+                  {/* Native Mobile Camera Fallback (works on every phone even inside restricted WebViews) */}
+                  <input
+                    ref={nativeCameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="user"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => nativeCameraInputRef.current?.click()}
+                    disabled={isProcessingCapture}
+                    className="w-full py-3.5 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs flex items-center justify-center gap-2 shadow-md transition active:scale-95"
+                  >
+                    <Camera className="w-4 h-4 text-emerald-400" />
+                    Buka Kamera Bawaan HP (Semua Perangkat)
+                  </button>
+
                   <div
                     onClick={() => fileInputRef.current?.click()}
-                    className="border-2 border-dashed border-slate-300 hover:border-red-500 rounded-3xl p-8 text-center cursor-pointer transition bg-slate-50 hover:bg-red-50/20 group"
+                    className="border-2 border-dashed border-slate-300 hover:border-red-500 rounded-3xl p-7 text-center cursor-pointer transition bg-slate-50 hover:bg-red-50/20 group"
                   >
                     <input
                       ref={fileInputRef}

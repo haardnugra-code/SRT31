@@ -43,7 +43,9 @@ import {
   KemensosMonevRecord,
   KemensosRapidAssessmentRecord,
   CustomPrintSignatoryConfig,
+  UserAccount,
 } from '../types';
+import { formatUserNip } from '../services/userAccounts';
 import {
   generateKemensosFindingPDF,
   generateKemensosCasePDF,
@@ -63,6 +65,7 @@ import {
 interface KemensosLoggingTabProps {
   students: Student[];
   config: AppConfig;
+  currentUser?: UserAccount | null;
   logRecords: KemensosLogRecord[];
   onSaveLogRecord: (record: KemensosLogRecord, isEdit: boolean) => void;
   onDeleteLogRecord: (id: string) => void;
@@ -184,6 +187,7 @@ const SCENARIO_PRESETS: {
 export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
   students,
   config,
+  currentUser = null,
   logRecords,
   onSaveLogRecord,
   onDeleteLogRecord,
@@ -204,11 +208,18 @@ export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
   );
   const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const resolvedUserCaretaker =
+    currentUser?.fullName || config.defaultCaretakerName || config.waliAsrama || 'Wali Asuh Pendamping';
+  const resolvedUserNip =
+    formatUserNip(currentUser?.nip) || formatUserNip(config.defaultCaretakerNip) || '';
+  const resolvedUserTitle =
+    currentUser?.jobTitle || config.defaultCaretakerTitle || 'Wali Asuh / Peksos Bertugas';
+
   // Form State - Common / Identitas
   const [fStudentId, setFStudentId] = useState(students[0]?.id || '');
   const [fDate, setFDate] = useState(new Date().toISOString().split('T')[0]);
   const [fTime, setFTime] = useState('08:30');
-  const [fCaretakerName, setFCaretakerName] = useState(config.waliAsrama || 'Wali Asuh Pendamping');
+  const [fCaretakerName, setFCaretakerName] = useState(resolvedUserCaretaker);
 
   // Form State - Temuan Peserta Didik (Form Awal)
   const [fIncidentLocation, setFIncidentLocation] = useState('Gedung Asrama Putra');
@@ -287,9 +298,18 @@ export const KemensosLoggingTab: React.FC<KemensosLoggingTabProps> = ({
   const [cpCustomNote, setCpCustomNote] = useState('');
 
   const [cpRightLabel, setCpRightLabel] = useState('Wali Asuh / Pekerja Sosial,');
-  const [cpRightTitle, setCpRightTitle] = useState(config.defaultCaretakerTitle || 'Wali Asuh / Peksos Bertugas');
-  const [cpRightName, setCpRightName] = useState('');
-  const [cpRightNip, setCpRightNip] = useState(config.defaultCaretakerNip || '');
+  const [cpRightTitle, setCpRightTitle] = useState(resolvedUserTitle);
+  const [cpRightName, setCpRightName] = useState(resolvedUserCaretaker);
+  const [cpRightNip, setCpRightNip] = useState(resolvedUserNip);
+
+  useEffect(() => {
+    if (!editingRecord) {
+      setFCaretakerName(resolvedUserCaretaker);
+      setCpRightName(resolvedUserCaretaker);
+      setCpRightNip(resolvedUserNip);
+      setCpRightTitle(resolvedUserTitle);
+    }
+  }, [currentUser?.id, resolvedUserCaretaker, resolvedUserNip, resolvedUserTitle, editingRecord]);
 
   const [cpLeftLabel, setCpLeftLabel] = useState('Mengetahui,');
   const [cpLeftTitle, setCpLeftTitle] = useState(config.waliAsramaTitle || 'Kepala Asrama / Wali Asrama');

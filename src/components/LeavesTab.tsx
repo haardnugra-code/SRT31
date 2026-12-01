@@ -27,7 +27,8 @@ import {
   HelpCircle,
   ExternalLink
 } from 'lucide-react';
-import { Student, Leave, AppConfig, LeaveCategory, LeaveType } from '../types';
+import { Student, Leave, AppConfig, LeaveCategory, LeaveType, UserAccount } from '../types';
+import { formatUserNip } from '../services/userAccounts';
 import { formatDateIndonesian, formatDateShort } from '../utils/dateFormatter';
 import { printLeavePassPDF, generateLeaveRecapReportPDF } from '../services/pdfGenerator';
 
@@ -35,6 +36,7 @@ interface LeavesTabProps {
   students: Student[];
   leaves: Leave[];
   config: AppConfig;
+  currentUser?: UserAccount | null;
   onSaveLeave: (leave: Leave, isEdit: boolean) => void;
   onDeleteLeave: (id: string) => void;
   onUpdateStatus: (id: string, status: 'Active' | 'Returned') => void;
@@ -48,6 +50,7 @@ export const LeavesTab: React.FC<LeavesTabProps> = ({
   students,
   leaves,
   config,
+  currentUser = null,
   onSaveLeave,
   onDeleteLeave,
   onUpdateStatus,
@@ -85,10 +88,26 @@ export const LeavesTab: React.FC<LeavesTabProps> = ({
   const [parentContact, setParentContact] = useState<string>('');
   const [pickupPerson, setPickupPerson] = useState<string>('Sendiri / Bersama Rekan');
   const [securityOfficer, setSecurityOfficer] = useState<string>('Piket Satpam Gerbang');
-  const [caretaker, setCaretaker] = useState<string>(
-    config.waliAsuhList[0]?.split('|')[0] || 'M. ARDIAN NUGRAHA, S.H'
-  );
-  const [caretakerNip, setCaretakerNip] = useState<string>('');
+  const defaultCaretakerName =
+    currentUser?.fullName ||
+    config.defaultCaretakerName ||
+    config.waliAsuhList[0]?.split('|')[0]?.trim() ||
+    config.waliAsrama ||
+    'Wali Asuh';
+  const defaultCaretakerNip =
+    formatUserNip(currentUser?.nip) ||
+    formatUserNip(config.defaultCaretakerNip) ||
+    '';
+
+  const [caretaker, setCaretaker] = useState<string>(defaultCaretakerName);
+  const [caretakerNip, setCaretakerNip] = useState<string>(defaultCaretakerNip);
+
+  useEffect(() => {
+    if (!editingLeaveId) {
+      setCaretaker(defaultCaretakerName);
+      setCaretakerNip(defaultCaretakerNip);
+    }
+  }, [defaultCaretakerName, defaultCaretakerNip, editingLeaveId]);
   const [dormMaster, setDormMaster] = useState<string>(config.waliAsrama || 'Wali Asrama Mandiri');
   const [dormMasterNip, setDormMasterNip] = useState<string>(config.waliAsramaNip || '');
   const [letterNumber, setLetterNumber] = useState<string>('');
@@ -295,12 +314,8 @@ export const LeavesTab: React.FC<LeavesTabProps> = ({
     setEditingLeaveId(null);
     const initialStudent = students[0];
     setStudentId(initialStudent?.id || '');
-    if (initialStudent?.caretaker) {
-      setCaretaker(initialStudent.caretaker);
-    } else {
-      setCaretaker(cleanWaliAsuh[0] || 'M. ARDIAN NUGRAHA, S.H');
-    }
-    setCaretakerNip('');
+    setCaretaker(defaultCaretakerName || initialStudent?.caretaker || cleanWaliAsuh[0] || '');
+    setCaretakerNip(defaultCaretakerNip);
     setDormMaster(config.waliAsrama || 'Wali Asrama Mandiri');
     setDormMasterNip(config.waliAsramaNip || '');
     setSecurityOfficer('Piket Satpam Gerbang Asrama');

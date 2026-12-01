@@ -33,7 +33,8 @@ import {
   DormAsset,
   DormAssetCategory,
   DormAssetDamageSeverity,
-  DormAssetActionPlan
+  DormAssetActionPlan,
+  UserAccount
 } from '../types';
 import { formatDateIndonesian } from '../utils/dateFormatter';
 import {
@@ -51,6 +52,7 @@ interface DormAssetTabProps {
   onShowToast: (title: string, message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
   onAskConfirm: (title: string, message: string) => Promise<boolean>;
   userRole?: string;
+  currentUser?: UserAccount | null;
 }
 
 // Preset Rekomendasi Format Asrama Standar Instansi Kemensos / Sekolah Rakyat
@@ -172,7 +174,8 @@ export const DormAssetTab: React.FC<DormAssetTabProps> = ({
   onDeleteAsset,
   onShowToast,
   onAskConfirm,
-  userRole = 'admin'
+  userRole = 'admin',
+  currentUser = null
 }) => {
   // Custom Dormitories saved by user in local storage
   const [customDorms, setCustomDorms] = useState<string[]>(() => {
@@ -229,7 +232,8 @@ export const DormAssetTab: React.FC<DormAssetTabProps> = ({
   const [formGdriveLink, setFormGdriveLink] = useState<string>('');
   const [formNotes, setFormNotes] = useState<string>('');
   const [formActionPlan, setFormActionPlan] = useState<DormAssetActionPlan>('Siap Digunakan (Layak)');
-  const [formInspectorName, setFormInspectorName] = useState<string>(config.waliAsrama || 'Petugas Sarpras');
+  const defaultInspectorName = currentUser?.fullName || config.defaultCaretakerName || config.waliAsrama || 'Petugas Sarpras';
+  const [formInspectorName, setFormInspectorName] = useState<string>(defaultInspectorName);
   const [formInspectionDate, setFormInspectionDate] = useState<string>(
     new Date().toISOString().split('T')[0]
   );
@@ -340,7 +344,7 @@ export const DormAssetTab: React.FC<DormAssetTabProps> = ({
     setFormGdriveLink('');
     setFormNotes('');
     setFormActionPlan('Siap Digunakan (Layak)');
-    setFormInspectorName(config.waliAsrama || 'Petugas Sarpras');
+    setFormInspectorName(defaultInspectorName);
     setFormInspectionDate(new Date().toISOString().split('T')[0]);
     setIsModalOpen(true);
   };

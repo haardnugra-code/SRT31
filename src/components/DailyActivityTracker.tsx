@@ -20,6 +20,7 @@ interface DailyActivityTrackerProps {
   dormList: string[];
   selectedDormFilter: string;
   searchQuery?: string;
+  currentUserName?: string;
 }
 
 const CATEGORY_META: Record<
@@ -101,7 +102,8 @@ function getCurrentTimeHHMM(): string {
 export const DailyActivityTracker: React.FC<DailyActivityTrackerProps> = ({
   dormList,
   selectedDormFilter,
-  searchQuery = ''
+  searchQuery = '',
+  currentUserName
 }) => {
   const todayISO = useMemo(() => getLocalTodayISO(), []);
 
@@ -118,12 +120,19 @@ export const DailyActivityTracker: React.FC<DailyActivityTrackerProps> = ({
     selectedDormFilter === 'ALL' ? 'Semua Asrama' : selectedDormFilter
   );
   const [author, setAuthor] = useState<string>(() => {
+    if (currentUserName) return currentUserName;
     try {
       return localStorage.getItem('sr_daily_activity_last_author') || 'Wali Asuh Piket';
     } catch {
       return 'Wali Asuh Piket';
     }
   });
+
+  useEffect(() => {
+    if (currentUserName) {
+      setAuthor(currentUserName);
+    }
+  }, [currentUserName]);
 
   const [dateScope, setDateScope] = useState<'today' | 'all'>('today');
   const [categoryFilter, setCategoryFilter] = useState<'all' | DailyActivityCategory>('all');
@@ -145,7 +154,7 @@ export const DailyActivityTracker: React.FC<DailyActivityTrackerProps> = ({
     const trimmedTitle = title.trim();
     if (!trimmedTitle) return;
 
-    const cleanAuthor = author.trim() || 'Wali Asuh Piket';
+    const cleanAuthor = author.trim() || currentUserName || 'Wali Asuh Piket';
     try {
       localStorage.setItem('sr_daily_activity_last_author', cleanAuthor);
     } catch {

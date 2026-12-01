@@ -317,6 +317,19 @@ export function sanitizePhotoUrl(url?: string): string | undefined {
   return undefined;
 }
 
+export function isSuperAdminUser(user?: UserAccount | null): boolean {
+  if (!user || !user.isActive || user.role !== 'admin') return false;
+  const id = String(user.id || '').trim().toUpperCase();
+  const username = String(user.username || '').trim().toLowerCase();
+  return id === 'USR-03' || username === 'ardian.nugraha';
+}
+
+export function formatUserNip(nip?: string): string {
+  const clean = String(nip || '').trim();
+  if (!clean || clean === '-') return '';
+  return clean;
+}
+
 export function getUserInitials(fullName: string): string {
   const clean = String(fullName || '')
     .replace(/,.*$/, '')

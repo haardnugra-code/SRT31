@@ -259,7 +259,18 @@ body {
 
 html, body {
   overflow-x: clip;
+  overscroll-behavior-y: contain;
   -webkit-tap-highlight-color: transparent;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-top-inset {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom-inset {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .no-scrollbar::-webkit-scrollbar {

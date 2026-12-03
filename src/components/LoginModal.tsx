@@ -10,7 +10,8 @@ import {
   Moon,
   User,
   ChevronDown,
-  PlayCircle
+  PlayCircle,
+  Award
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { UserAccount } from '../types';
@@ -22,6 +23,7 @@ interface LoginModalProps {
   onLoginSuccess: (user: UserAccount) => void;
   onOpenStudentAssessment?: () => void;
   onOpenTutorialVideo?: () => void;
+  onOpenCienaProposal?: () => void;
   glassTheme?: 'frost-white' | 'glass-black';
   onToggleGlassTheme?: () => void;
 }
@@ -31,6 +33,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onLoginSuccess,
   onOpenStudentAssessment,
   onOpenTutorialVideo,
+  onOpenCienaProposal,
   glassTheme = 'frost-white',
   onToggleGlassTheme
 }) => {
@@ -279,7 +282,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   </button>
                 </form>
 
-                {(onOpenStudentAssessment || onOpenTutorialVideo) && (
+                {(onOpenStudentAssessment || onOpenTutorialVideo || onOpenCienaProposal) && (
                   <div className="space-y-2.5 pt-1">
                     <div className="relative flex items-center justify-center">
                       <div className="border-t border-slate-200 dark:border-slate-700/50 w-full" />
@@ -319,6 +322,22 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                             </span>
                           </div>
                           <ArrowUpRight className="w-4 h-4 text-blue-500 group-hover:text-blue-700 transition-colors shrink-0" />
+                        </button>
+                      )}
+
+                      {onOpenCienaProposal && (
+                        <button
+                          type="button"
+                          onClick={onOpenCienaProposal}
+                          className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-amber-50/80 dark:bg-amber-500/10 hover:bg-amber-100/80 dark:hover:bg-amber-500/20 border border-amber-200/80 dark:border-amber-400/30 transition-colors flex items-center justify-between gap-2.5 group cursor-pointer sm:col-span-2 lg:col-span-1"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Award className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" />
+                            <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                              Proposal Lomba Ciena (UNESCO)
+                            </span>
+                          </div>
+                          <ArrowUpRight className="w-4 h-4 text-amber-600 group-hover:text-amber-800 transition-colors shrink-0" />
                         </button>
                       )}
                     </div>

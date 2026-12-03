@@ -46,6 +46,8 @@ import {
 import {
  StudentAssessmentPortalModal } from './StudentAssessmentPortalModal';
 import { AssessmentResultModal } from './AssessmentResultModal';
+import { PsychologyRadarVisual } from './PsychologyRadarVisual';
+import { buildRichPsychologyProfile } from '../services/psychologyRichProfile';
 
 interface PsychologicalAssessmentTabProps {
   students: Student[];
@@ -703,6 +705,7 @@ export const PsychologicalAssessmentTab: React.FC<PsychologicalAssessmentTabProp
                 const isSelected = activeAssessment?.id === a.id;
                 const isNormal = a.overallStatus === 'normal';
                 const isBorderline = a.overallStatus === 'borderline';
+                const quickProfile = buildRichPsychologyProfile(a);
 
                 return (
                   <div
@@ -710,14 +713,14 @@ export const PsychologicalAssessmentTab: React.FC<PsychologicalAssessmentTabProp
                     onClick={() => setSelectedAssessmentId(a.id)}
                     className={`p-4 rounded-2xl border transition-all cursor-pointer relative ${
                       isSelected
-                        ? 'bg-white border-red-500 shadow-md ring-2 ring-red-500/20'
+                        ? 'bg-white border-blue-600 shadow-md ring-2 ring-blue-500/20'
                         : 'bg-white border-slate-200 hover:border-slate-300 hover:shadow-xs'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
                         <div
-                          className={`w-10 h-10 rounded-2xl flex items-center justify-center font-black text-sm shrink-0 shadow-xs ${
+                          className={`w-10 h-10 rounded-2xl flex flex-col items-center justify-center font-black shrink-0 shadow-xs ${
                             isNormal
                               ? 'bg-emerald-100 text-emerald-800'
                               : isBorderline
@@ -725,14 +728,15 @@ export const PsychologicalAssessmentTab: React.FC<PsychologicalAssessmentTabProp
                               : 'bg-rose-100 text-rose-800'
                           }`}
                         >
-                          {a.studentName.charAt(0).toUpperCase()}
+                          <span className="text-xs leading-none tabular-nums">{quickProfile.wellnessIndex}</span>
+                          <span className="text-[8px] font-bold opacity-80 mt-0.5">{quickProfile.grade}</span>
                         </div>
-                        <div>
-                          <p className="text-xs sm:text-sm font-bold text-slate-900 leading-tight">
+                        <div className="min-w-0">
+                          <p className="text-xs sm:text-sm font-bold text-slate-900 leading-tight truncate">
                             {a.studentName}
                           </p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">
-                            Kelas {a.studentClass} • {a.studentDorm}
+                          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                            Kelas {a.studentClass} · {a.studentDorm}
                           </p>
                         </div>
                       </div>
@@ -750,11 +754,11 @@ export const PsychologicalAssessmentTab: React.FC<PsychologicalAssessmentTabProp
                       </span>
                     </div>
 
-                    <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                    <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 gap-2">
                       <span className="font-medium text-slate-700 truncate max-w-[200px]">
                         {a.testTitle}
                       </span>
-                      <span>{formatDateIndonesian(a.date)}</span>
+                      <span className="shrink-0">{formatDateIndonesian(a.date)}</span>
                     </div>
                   </div>
                 );
@@ -859,63 +863,11 @@ export const PsychologicalAssessmentTab: React.FC<PsychologicalAssessmentTabProp
                 </div>
               </div>
 
-              {/* Dimension Scores Visual Breakdown */}
-              <div className="space-y-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-                  <Brain className="w-4 h-4 text-red-600" />
-                  <span>Skor Dimensi Klinis & Tumbuh Kembang</span>
-                </h3>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {(Object.values(activeAssessment.dimensionScores) as any[]).map((dim) => {
-                    const isNormal = dim.status === 'normal';
-                    const isBorderline = dim.status === 'borderline';
-                    const percentage = Math.min(100, Math.round((dim.score / dim.maxScore) * 100));
-
-                    return (
-                      <div
-                        key={dim.dimensionKey}
-                        className="bg-slate-50/80 p-3.5 rounded-2xl border border-slate-200/80 space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-1">
-                          <p className="text-xs font-bold text-slate-800 leading-tight">
-                            {dim.dimensionName}
-                          </p>
-                          <span
-                            className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full shrink-0 ${
-                              isNormal
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : isBorderline
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
-                          >
-                            {dim.score}/{dim.maxScore}
-                          </span>
-                        </div>
-
-                        {/* Progress Bar */}
-                        <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              isNormal
-                                ? 'bg-emerald-500'
-                                : isBorderline
-                                ? 'bg-amber-500'
-                                : 'bg-rose-500'
-                            }`}
-                            style={{ width: `${percentage}%` }}
-                          />
-                        </div>
-
-                        <p className="text-[10px] text-slate-500 leading-tight">
-                          {dim.clinicalInterpretation}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              {/* Interactive Multi-Variable Score Gauge, Radar Chart & Tailored Advice */}
+              <PsychologyRadarVisual
+                assessment={activeAssessment}
+                viewerMode="staff"
+              />
 
               {/* Section I: Psychological Considerations */}
               <div className="space-y-2 pt-2 border-t border-slate-100">

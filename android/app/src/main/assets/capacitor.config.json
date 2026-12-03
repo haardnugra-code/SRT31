@@ -1,0 +1,24 @@
+{
+	"appId": "id.go.kemensos.sekolahrakyat.sr31",
+	"appName": "Keasramaan SR31",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https",
+		"allowNavigation": [
+			"script.google.com",
+			"script.googleusercontent.com",
+			"accounts.google.com",
+			"www.googleapis.com",
+			"content.googleapis.com",
+			"cdn.jsdelivr.net",
+			"fonts.googleapis.com",
+			"fonts.gstatic.com"
+		]
+	},
+	"android": {
+		"allowMixedContent": true,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": true,
+		"backgroundColor": "#172e50"
+	}
+}

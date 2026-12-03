@@ -19,6 +19,7 @@ import {
   LayoutGrid,
   FileText,
   Printer,
+  Award,
 } from 'lucide-react';
 import { UserAccount } from '../types';
 import {
@@ -35,6 +36,7 @@ interface AppTutorialVideoModalProps {
   currentUserName?: string;
   totalUsers?: number;
   users?: UserAccount[];
+  onOpenCienaProposal?: () => void;
   onShowToast?: (title: string, message: string, type?: 'success' | 'warning' | 'error' | 'info') => void;
 }
 
@@ -3236,6 +3238,7 @@ export const AppTutorialVideoModal: React.FC<AppTutorialVideoModalProps> = ({
   currentUserName,
   totalUsers = 18,
   users = [],
+  onOpenCienaProposal,
   onShowToast,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -3762,6 +3765,20 @@ export const AppTutorialVideoModal: React.FC<AppTutorialVideoModalProps> = ({
                 <Printer className="w-3.5 h-3.5" />
                 <span className="hidden lg:inline">Cetak</span>
               </button>
+
+              {onOpenCienaProposal && (
+                <button
+                  type="button"
+                  onClick={onOpenCienaProposal}
+                  disabled={isExporting}
+                  title="Buka Proposal & Slide Presentasi Lomba Ciena Solutions Challenge (UNESCO)"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <Award className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Proposal Ciena</span>
+                  <span className="md:hidden">Proposal</span>
+                </button>
+              )}
 
               {isExporting ? (
                 <button

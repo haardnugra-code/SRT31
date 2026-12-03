@@ -1,4 +1,5 @@
 import { UserAccount } from '../types';
+import { saveBlobCompat } from '../utils/androidBridge';
 
 export interface OfficialManualDocOptions {
   users?: UserAccount[];
@@ -674,14 +675,7 @@ export async function downloadOfficialManualDoc(
     type: 'application/msword;charset=utf-8',
   });
   const fileName = 'Buku_Panduan_Naskah_Dinas_SR31_Palembang.doc';
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  await saveBlobCompat(blob, fileName);
   return fileName;
 }
 

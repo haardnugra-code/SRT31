@@ -120,10 +120,12 @@ import {
 } from './services/userAccounts';
 import { GoogleDriveSyncModal } from './components/GoogleDriveSyncModal';
 import { AppTutorialVideoModal } from './components/AppTutorialVideoModal';
+import { CienaProposalModal } from './components/CienaProposalModal';
 import {
   getDriveAccessToken,
   saveFullDatabaseToGoogleDrive
 } from './services/googleDriveJsonService';
+import { initAndroidLifecycle } from './utils/androidBridge';
 
 export default function App() {
   const [userAccounts, setUserAccounts] = useState<UserAccount[]>(loadUserAccountsSync);
@@ -159,6 +161,7 @@ export default function App() {
   const [isCollapsedDesktop, setIsCollapsedDesktop] = useState<boolean>(true);
   const [isDriveModalOpen, setIsDriveModalOpen] = useState<boolean>(false);
   const [isTutorialVideoOpen, setIsTutorialVideoOpen] = useState<boolean>(false);
+  const [isCienaProposalOpen, setIsCienaProposalOpen] = useState<boolean>(false);
   const [glassTheme, setGlassTheme] = useState<'frost-white' | 'glass-black'>(() => {
     try {
       const saved = localStorage.getItem('sr_ui_glass_theme_v3');
@@ -232,6 +235,47 @@ export default function App() {
   const [lastStudentDbSaveAt, setLastStudentDbSaveAt] = useState<string | null>(loadLastStudentDbSaveTime);
   const [isStudentAssessmentModalOpen, setIsStudentAssessmentModalOpen] = useState<boolean>(false);
   const [portalStudentId, setPortalStudentId] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    return initAndroidLifecycle({
+      onHardwareBack: () => {
+        if (isStudentAssessmentModalOpen) {
+          setIsStudentAssessmentModalOpen(false);
+          setPortalStudentId(undefined);
+          return true;
+        }
+        if (isCienaProposalOpen) {
+          setIsCienaProposalOpen(false);
+          return true;
+        }
+        if (isTutorialVideoOpen) {
+          setIsTutorialVideoOpen(false);
+          return true;
+        }
+        if (isDriveModalOpen) {
+          setIsDriveModalOpen(false);
+          return true;
+        }
+        if (isMobileSidebarOpen) {
+          setIsMobileSidebarOpen(false);
+          return true;
+        }
+        if (isLoggedIn && activeTab !== 'dashboard') {
+          setActiveTab('dashboard');
+          return true;
+        }
+        return false;
+      }
+    });
+  }, [
+    isStudentAssessmentModalOpen,
+    isCienaProposalOpen,
+    isTutorialVideoOpen,
+    isDriveModalOpen,
+    isMobileSidebarOpen,
+    isLoggedIn,
+    activeTab
+  ]);
 
   const appendStudentDbLog = useCallback(
     (entry: {
@@ -2753,6 +2797,7 @@ export default function App() {
             onLoginSuccess={handleLoginSuccess} 
             onOpenStudentAssessment={() => setIsStudentAssessmentModalOpen(true)}
             onOpenTutorialVideo={() => setIsTutorialVideoOpen(true)}
+            onOpenCienaProposal={() => setIsCienaProposalOpen(true)}
             glassTheme={glassTheme}
             onToggleGlassTheme={handleToggleGlassTheme}
           />
@@ -3252,6 +3297,18 @@ export default function App() {
         currentUserName={currentUser?.fullName}
         totalUsers={userAccounts.filter((u) => u.isActive).length}
         users={userAccounts}
+        onOpenCienaProposal={() => {
+          setIsTutorialVideoOpen(false);
+          setIsCienaProposalOpen(true);
+        }}
+        onShowToast={showToast}
+      />
+
+      {/* Proposal & Dek Presentasi Lomba Ciena Solutions Challenge (UNESCO) */}
+      <CienaProposalModal
+        isOpen={isCienaProposalOpen}
+        onClose={() => setIsCienaProposalOpen(false)}
+        presenterName={currentUser?.fullName}
         onShowToast={showToast}
       />
     </div>

@@ -278,7 +278,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
             <button
               type="button"
-              title={isInstalled ? 'Mode Desktop' : 'Aplikasi Desktop'}
+              title={isInstalled ? 'Mode Desktop / APK' : 'Aplikasi & Export APK'}
               onClick={() => setIsDesktopModalOpen(true)}
               className={`w-full flex items-center ${
                 isCollapsedDesktop ? 'md:justify-center px-3 md:px-0' : 'px-3'
@@ -286,7 +286,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <Monitor className="w-[18px] h-[18px] shrink-0" />
               <span className={`truncate text-left flex-1 ${isCollapsedDesktop ? 'md:hidden' : 'block'}`}>
-                {isInstalled ? 'Mode Desktop' : 'Aplikasi Desktop'}
+                {isInstalled ? 'Mode Desktop' : 'Aplikasi & APK'}
               </span>
             </button>
 

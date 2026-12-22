@@ -1,4 +1,4 @@
-import { saveBlobCompat } from '../utils/androidBridge';
+import { printHtmlCompat, saveBlobCompat } from '../utils/androidBridge';
 
 export interface CienaProposalOptions {
   schoolName?: string;
@@ -524,6 +524,10 @@ export async function printCienaProposalDoc(
 ): Promise<void> {
   const logoDataUrl = await fetchImageAsDataUrl(DEFAULT_LOGO_PATH);
   const html = buildCienaProposalHtml(options, logoDataUrl);
+
+  if (printHtmlCompat(html, 'Proposal Lomba Ciena Solutions Challenge SR31')) {
+    return;
+  }
 
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';

@@ -28,6 +28,7 @@ import {
   X
 } from 'lucide-react';
 import QRCode from 'qrcode';
+import { printHtmlCompat } from '../utils/androidBridge';
 import {
   AppConfig,
   DormAsset,
@@ -521,27 +522,10 @@ export const DormAssetTab: React.FC<DormAssetTabProps> = ({
     }
   };
 
-  // Handle Safe Direct Browser Print (Using isolated iframe with fallback)
+  // Handle Safe Direct Browser Print (Using native Android PrintManager or isolated iframe with fallback)
   const handleBrowserPrintSticker = (asset: DormAsset) => {
     try {
-      const iframe = document.createElement('iframe');
-      iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
-      iframe.style.border = '0';
-      iframe.style.zIndex = '-999';
-      document.body.appendChild(iframe);
-
-      const doc = iframe.contentWindow?.document;
-      if (!doc) {
-        handlePrintSingleSticker(asset);
-        return;
-      }
-
-      doc.open();
-      doc.write(`
+      const stickerHtml = `
         <!DOCTYPE html>
         <html>
           <head>
@@ -618,7 +602,30 @@ export const DormAssetTab: React.FC<DormAssetTabProps> = ({
             </div>
           </body>
         </html>
-      `);
+      `;
+
+      if (printHtmlCompat(stickerHtml, `Label Stiker BMN - ${asset.itemName}`)) {
+        return;
+      }
+
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.style.zIndex = '-999';
+      document.body.appendChild(iframe);
+
+      const doc = iframe.contentWindow?.document;
+      if (!doc) {
+        handlePrintSingleSticker(asset);
+        return;
+      }
+
+      doc.open();
+      doc.write(stickerHtml);
       doc.close();
 
       setTimeout(() => {

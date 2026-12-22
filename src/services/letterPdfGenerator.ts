@@ -3,6 +3,7 @@ import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
 import { OfficialLetter, AppConfig } from '../types';
 import { formatDateIndonesian } from '../utils/dateFormatter';
+import { isAndroidNative, saveBlobCompat } from '../utils/androidBridge';
 
 // Helper to generate canvas base64 logo if URL fails or is empty
 function generateProgrammaticLogo(type: 'left' | 'right'): string {
@@ -1016,6 +1017,11 @@ export async function generateOfficialLetterPDF(
   const filename = `${letter.letterTitle.replace(/\s+/g, '_')}_${letter.letterNumber.replace(/\//g, '-')}_${letter.letterDate}.pdf`;
 
   if (action === 'print') {
+    if (isAndroidNative()) {
+      const pdfBlob = doc.output('blob');
+      await saveBlobCompat(pdfBlob, filename);
+      return;
+    }
     doc.autoPrint();
     const blobUrl = doc.output('bloburl');
     window.open(typeof blobUrl === 'string' ? blobUrl : blobUrl.toString(), '_blank');

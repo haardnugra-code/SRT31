@@ -1,5 +1,5 @@
 import { UserAccount } from '../types';
-import { saveBlobCompat } from '../utils/androidBridge';
+import { printHtmlCompat, saveBlobCompat } from '../utils/androidBridge';
 
 export interface OfficialManualDocOptions {
   users?: UserAccount[];
@@ -684,6 +684,10 @@ export async function printOfficialManualDoc(
 ): Promise<void> {
   const logoDataUrl = await fetchImageAsDataUrl(DEFAULT_LOGO_PATH);
   const html = buildOfficialManualHtml(options, logoDataUrl);
+
+  if (printHtmlCompat(html, 'Buku Panduan Naskah Dinas SR31 Palembang')) {
+    return;
+  }
 
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
